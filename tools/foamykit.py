@@ -682,6 +682,8 @@ RULES = {
     "radius-x2": "use FoamyStyle.radius",
     "hex-colour": "use Commons.Color or FoamyPalette (theme colours), not a hex literal",
     "unguarded-loop": "infinite animations need `running: … && !FoamyMotion.reduceMotion`",
+    "unguarded-effect": "MultiEffect and ShaderEffect draw nothing under the software renderer; gate with `GraphicsInfo.api !== GraphicsInfo.Software`",
+    "unguarded-text-key": "onTextKey must take `(text, modifiers)` and guard shortcuts with `cursor.plain(modifiers)`",
     "raw-ipc": "use FoamyIpc (registers with IpcRegistry for the omarchy-shell socket fast path)",
     "opt-out-reason": "a foamy-lint opt-out needs a reason: // foamy-lint: allow <rule> — <why>",
     "empty-glyph": 'a glyph\'s text is empty (an icon character was lost); write it as an escape like "\\u{f0e7}"',
@@ -704,6 +706,12 @@ SANS_RE = re.compile(r"""["']sans-serif["']""")
 RADIUS_RE = re.compile(r"Style\.cornerRadius\s*\*\s*2(?![\d.])")
 IPC_RE = re.compile(r"(?<![\w.])(IpcHandler|ShellIpc)\s*\{")
 LOOP_RE = re.compile(r"\bloops\s*:\s*(Animation\.Infinite|-1)\b")
+EFFECT_RE = re.compile(r"\b(MultiEffect|ShaderEffect)\s*\{")
+LAYER_EFFECT_RE = re.compile(r"\blayer\.effect\s*:\s*(MultiEffect|ShaderEffect)\s*\{")
+LAYER_ENABLED_TRUE_RE = re.compile(r"\blayer\.enabled\s*:\s*true\b")
+LAYER_ENABLED_OR_SW_RE = re.compile(r"\blayer\.enabled\s*:[^\n;]*\|\|[^\n;]*GraphicsInfo\.Software\b")
+TEXT_KEY_RE = re.compile(r"\bonTextKey\s*:")
+TEXT_KEY_PARAMS_RE = re.compile(r"(?:function\s*)?\(\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*\)")
 GLYPH_OPEN_RE = re.compile(r"\b\w*Glyph\s*\{")
 EMPTY_TEXT_RE = re.compile(r"(?<![\w.])text\s*:\s*(\"\"|'')")
 PUA_RE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
@@ -755,55 +763,61 @@ def split_line(line, state):
     return "".join(code), "".join(blank), comment
 
 
+def line_rules(is_qml, rows, index):
+    """Rule names triggered on rows[index]."""
+    code, blank, _ = rows[index]
+    checks = [
+        rule
+        for qml_only, pattern, on_code, rule in (
+            (True, COLOR_RE, False, "unqualified-color"),
+            (True, DURATION_RE, False, "bare-duration"),
+            (False, SANS_RE, True, "sans-serif"),
+            (False, RADIUS_RE, False, "radius-x2"),
+            (False, HEX_RE, True, "hex-colour"),
+            (True, IPC_RE, False, "raw-ipc"),
+            (False, PUA_RE, True, "pua-literal"),
+        )
+        if (is_qml or not qml_only) and pattern.search(code if on_code else blank)
+    ]
+    if LOOP_RE.search(blank) and not loop_guarded(rows, index):
+        checks.append("unguarded-loop")
+    if is_qml and EFFECT_RE.search(blank) and not effect_guarded(rows, index):
+        checks.append("unguarded-effect")
+    if is_qml and TEXT_KEY_RE.search(blank) and not text_key_guarded(rows, index):
+        checks.append("unguarded-text-key")
+    if any(glyph_text_empty(rows, index, m.end() - 1) for m in GLYPH_OPEN_RE.finditer(blank)):
+        checks.append("empty-glyph")
+    return checks
+
+
+def lint_allowed(rows, index, rule):
+    for j in (index, index - 1):
+        if j < 0:
+            continue
+        code, _, comment = rows[j]
+        if j == index - 1 and code.strip():
+            continue
+        match = OPT_OUT_RE.search(comment)
+        if match and rule in match.group(1).split(","):
+            return True
+    return False
+
+
 def lint_text(name, text):
     """List of (line number, rule, excerpt)."""
     base = os.path.basename(name)
     is_qml = name.endswith(".qml")
+    lines = text.splitlines()
     state = {"block": False}
-    rows = [split_line(line, state) for line in text.splitlines()]
+    rows = [split_line(line, state) for line in lines]
     findings = []
-
-    def allowed(index, rule):
-        for j in (index, index - 1):
-            if j < 0:
-                continue
-            code, _, comment = rows[j]
-            if j == index - 1 and code.strip():
-                continue
-            match = OPT_OUT_RE.search(comment)
-            if match and rule in match.group(1).split(","):
-                return True
-        return False
-
-    for index, (code, blank, comment) in enumerate(rows):
+    for index, (_, _, comment) in enumerate(rows):
         match = OPT_OUT_RE.search(comment)
         if match and not match.group(2):
-            findings.append((index + 1, "opt-out-reason", text.splitlines()[index].strip()))
-        checks = []
-        if is_qml and COLOR_RE.search(blank):
-            checks.append("unqualified-color")
-        if is_qml and DURATION_RE.search(blank):
-            checks.append("bare-duration")
-        if SANS_RE.search(code):
-            checks.append("sans-serif")
-        if RADIUS_RE.search(blank):
-            checks.append("radius-x2")
-        if HEX_RE.search(code):
-            checks.append("hex-colour")
-        if is_qml and IPC_RE.search(blank):
-            checks.append("raw-ipc")
-        if LOOP_RE.search(blank) and not loop_guarded(rows, index):
-            checks.append("unguarded-loop")
-        if PUA_RE.search(code):
-            checks.append("pua-literal")
-        for match in GLYPH_OPEN_RE.finditer(blank):
-            if glyph_text_empty(rows, index, match.end() - 1):
-                checks.append("empty-glyph")
-                break
-        for rule in checks:
-            if base in EXEMPT.get(rule, ()) or allowed(index, rule):
-                continue
-            findings.append((index + 1, rule, text.splitlines()[index].strip()))
+            findings.append((index + 1, "opt-out-reason", lines[index].strip()))
+        for rule in line_rules(is_qml, rows, index):
+            if base not in EXEMPT.get(rule, ()) and not lint_allowed(rows, index, rule):
+                findings.append((index + 1, rule, lines[index].strip()))
     return findings
 
 
@@ -843,6 +857,94 @@ def loop_guarded(rows, index):
                 if depth == 0:
                     return False
     return False
+
+
+def enclosing_block_shallow(rows, index, column):
+    """Top-level text inside the `{ … }` block enclosing rows[index][column]
+    (nested `{ … }` replaced with NUL so inner items don't mask outer properties)."""
+    depth, open_line, open_col = 0, None, None
+    for j in range(index, -1, -1):
+        text = rows[j][1] if j != index else rows[j][1][:column]
+        for pos in range(len(text) - 1, -1, -1):
+            ch = text[pos]
+            if ch == "}":
+                depth += 1
+            elif ch == "{":
+                if depth == 0:
+                    open_line, open_col = j, pos
+                    break
+                depth -= 1
+        if open_line is not None:
+            break
+    if open_line is None:
+        return None
+    depth, buffer = 0, []
+    for j in range(open_line, len(rows)):
+        text = rows[j][1][open_col:] if j == open_line else rows[j][1]
+        for ch in text:
+            if ch == "{":
+                depth += 1
+                if depth > 1:
+                    buffer.append("\0")
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return "".join(buffer)
+                continue
+            if depth == 1:
+                buffer.append(ch)
+        buffer.append("\n")
+    return "".join(buffer)
+
+
+def effect_guarded(rows, index):
+    """Whether the MultiEffect/ShaderEffect at rows[index] is gated against
+    GraphicsInfo.Software (file checks GraphicsInfo.Software, and an enclosing
+    layer.effect host does not enable its layer unconditionally or via `||`)."""
+    if not any("GraphicsInfo.Software" in blank for _, blank, _ in rows):
+        return False
+    match = LAYER_EFFECT_RE.search(rows[index][1])
+    if match:
+        shallow = enclosing_block_shallow(rows, index, match.start())
+        if shallow is None:
+            return False
+        if LAYER_ENABLED_TRUE_RE.search(shallow) or LAYER_ENABLED_OR_SW_RE.search(shallow):
+            return False
+    return True
+
+
+def text_key_guarded(rows, index):
+    """Whether the `onTextKey:` handler at rows[index] takes `(text, modifiers)`
+    and checks `.plain(`."""
+    match = TEXT_KEY_RE.search(rows[index][1])
+    if not match:
+        return True
+    depth, seen_brace, chunks = 0, False, []
+    for j in range(index, len(rows)):
+        code = rows[j][0][match.end() :] if j == index else rows[j][0]
+        blank = rows[j][1][match.end() :] if j == index else rows[j][1]
+        for k, ch in enumerate(blank):
+            chunks.append(code[k])
+            if ch == "{":
+                depth += 1
+                seen_brace = True
+            elif ch == "}":
+                if seen_brace:
+                    depth -= 1
+                    if depth == 0:
+                        body = "".join(chunks)
+                        return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+                else:
+                    body = "".join(chunks[:-1])
+                    return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+        chunks.append("\n")
+        if not seen_brace and code.strip():
+            body = "".join(chunks)
+            if "{" not in blank and not code.rstrip().endswith(("=>", ")")):
+                return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+    body = "".join(chunks)
+    return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
 
 
 def glyph_text_empty(rows, line, column):

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtTest
 import Quickshell
 import qs.Commons
@@ -25,6 +26,9 @@ ShellRoot {
   property int buttonClicks: 0
   property int rowClicks: 0
   property int surfaceClicks: 0
+  property int innerActionClicks: 0
+  property int innerSliderMoves: 0
+  property int tallSurfaceClicks: 0
   property int listSpace: 0
   property int tallSpace: 0
   property int fieldDone: 0
@@ -82,6 +86,8 @@ ShellRoot {
         property alias heading: heading
         property alias rowA: rowA
         property alias surfaceRow: surfaceRow
+        property alias innerAction: innerAction
+        property alias innerSlider: innerSlider
         property alias tall: tall
         property alias area: area
         property alias scopeKeys: scopeKeys
@@ -162,16 +168,36 @@ ShellRoot {
               }
             }
             // The row most Foamy lists use: its click comes from a
-            // TapHandler, not a MouseArea.
+            // TapHandler, not a MouseArea. Controls inside it (a button, an
+            // inline slider) keep their own clicks without activating the row.
             FoamyCursorSurface {
               id: surfaceRow
               width: parent.width
-              height: 20
+              height: 28
               onClicked: shell.surfaceClicks++
+              FoamyAction {
+                id: innerAction
+                x: 120
+                anchors.verticalCenter: parent.verticalCenter
+                iconName: "check"
+                onClicked: shell.innerActionClicks++
+              }
+              Slider {
+                id: innerSlider
+                x: 200
+                width: 100
+                height: 24
+                anchors.verticalCenter: parent.verticalCenter
+                from: 0
+                to: 1
+                value: 0.2
+                onMoved: shell.innerSliderMoves++
+              }
             }
           }
         }
-        // Taller content than its view, nothing in it takes a press.
+        // Taller content than its view, with a FoamyCursorSurface at the top so
+        // dragging on a row still flicks without clicking the row.
         Flickable {
           id: tall
           y: 220
@@ -188,6 +214,11 @@ ShellRoot {
             width: tall.width
             height: 600
             color: "transparent"
+            FoamyCursorSurface {
+              width: parent.width
+              height: 60
+              onClicked: shell.tallSurfaceClicks++
+            }
           }
         }
         SafeTextArea {
@@ -267,18 +298,22 @@ ShellRoot {
     var done = shell.fieldDone
     click(body.surfaceRow, 40, 10)
     check(shell.surfaceClicks === 1 && shell.listSpace === 2 && body.field.inputActiveFocus && shell.fieldDone === done, "a FoamyCursorSurface row's click leaves the field alone and is no click on empty space: " + [shell.surfaceClicks, shell.listSpace, body.field.inputActiveFocus, shell.fieldDone - done])
+    click(body.innerAction, body.innerAction.width / 2, body.innerAction.height / 2)
+    check(shell.innerActionClicks === 1 && shell.surfaceClicks === 1 && shell.listSpace === 2, "clicking a FoamyAction inside a FoamyCursorSurface does not click the row: " + [shell.innerActionClicks, shell.surfaceClicks, shell.listSpace])
+    click(body.innerSlider, body.innerSlider.width * 0.8, body.innerSlider.height / 2)
+    check(shell.innerSliderMoves >= 1 && shell.surfaceClicks === 1 && shell.listSpace === 2, "clicking a Slider inside a FoamyCursorSurface moves the slider without clicking the row: " + [shell.innerSliderMoves, shell.surfaceClicks, shell.listSpace])
     body.keys.forceActiveFocus()
-    click(body.list, 100, 110)
+    click(body.list, 100, 115)
     check(shell.listSpace === 3 && focused() === body.keys, "with no field focused a click changes no focus")
 
-    // A drag on empty space flicks; the wheel scrolls; neither takes the keys.
+    // A drag on empty space (or across a FoamyCursorSurface row) flicks; the wheel scrolls; neither takes the keys or clicks the row.
     body.field.focusInput()
-    ev.mousePress(body.tall, 100, 90, Qt.LeftButton, Qt.NoModifier, -1)
+    ev.mousePress(body.tall, 100, 40, Qt.LeftButton, Qt.NoModifier, -1)
     for (var step = 1; step <= 8; step++)
-      ev.mouseMove(body.tall, 100, 90 - step * 10, -1, Qt.LeftButton, Qt.NoModifier)
-    ev.mouseRelease(body.tall, 100, 10, Qt.LeftButton, Qt.NoModifier, -1)
+      ev.mouseMove(body.tall, 100, 40 - step * 10, -1, Qt.LeftButton, Qt.NoModifier)
+    ev.mouseRelease(body.tall, 100, -40, Qt.LeftButton, Qt.NoModifier, -1)
     var dragged = body.tall.contentY
-    check(dragged > 20 && body.field.inputActiveFocus && shell.tallSpace === 0, "a drag on empty space flicked (" + dragged + ") and kept the field")
+    check(dragged > 20 && body.field.inputActiveFocus && shell.tallSpace === 0 && shell.tallSurfaceClicks === 0, "a drag across a FoamyCursorSurface flicked (" + dragged + "), kept the field and did not click the row (" + shell.tallSurfaceClicks + ")")
     wait.waitFor(function () {
       return !body.tall.moving
     }, 3000, function () {

@@ -999,11 +999,27 @@ def main():
         "sans-serif",
         "bare-duration",
         "unguarded-loop",
+        "unguarded-effect",
+        "unguarded-text-key",
         "raw-ipc",
         "opt-out-reason",
         "empty-glyph",
     }
     ok &= report("lint catches every rule", code != 0 and expected <= rules, f"missing {sorted(expected - rules)}")
+    effect_or_bad = foamykit.lint_text(
+        "Card.qml",
+        "import QtQuick\nItem {\n  layer.enabled: card || GraphicsInfo.api !== GraphicsInfo.Software\n  layer.effect: MultiEffect {}\n}\n",
+    )
+    key_no_plain = foamykit.lint_text(
+        "View.qml",
+        "import QtQuick\nItem {\n  onTextKey: function (text, modifiers) { if (text === 's') go() }\n}\n",
+    )
+    ok &= report(
+        "lint catches `|| GraphicsInfo.Software` layer gates and unguarded two-arg onTextKey",
+        any(r == "unguarded-effect" for _, r, _ in effect_or_bad)
+        and any(r == "unguarded-text-key" for _, r, _ in key_no_plain),
+        f"{effect_or_bad} {key_no_plain}",
+    )
     code, out = sh(
         "python3", "-I", str(KIT_ROOT / "tools/foamykit.py"), "lint", str(KIT_ROOT / "tests/lint-cases/Good.qml")
     )

@@ -31,6 +31,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -70,6 +71,46 @@ def in_appdir(path):
     return bool(appdir) and (path == appdir or path.startswith(appdir + "/"))
 
 
+def is_mise_shim_dir(path):
+    """True for mise's shim or command-wrapper directories: under an isolated
+    HOME or XDG_STATE_HOME, mise rejects mise.toml as untrusted and exits 1."""
+    for candidate in (Path(path), Path(os.path.realpath(path))):
+        parts = candidate.parts
+        if parts[-2:] == ("mise", "shims") or parts[-3:] == ("mise", "command-wrappers", "bin"):
+            return True
+    return False
+
+
+# sun_path is 108 bytes with its NUL; a longer socket path can't be bound.
+SOCKET_PATH_MAX = 107
+# Where qs binds its IPC socket under XDG_RUNTIME_DIR. Instance ids are 11
+# characters on Quickshell 0.3; 16 leaves room.
+QS_IPC_SOCKET = "quickshell/by-id/" + "x" * 16 + "/ipc.sock"
+
+
+def socket_problem(runtime):
+    """Why qs's IPC socket under `runtime` can't be bound, or None."""
+    socket = Path(runtime) / QS_IPC_SOCKET
+    length = len(os.fsencode(str(socket)))
+    if length <= SOCKET_PATH_MAX:
+        return None
+    return (
+        f"harness: qs's IPC socket under {runtime} would be about {length} bytes, past the unix limit of "
+        f"{SOCKET_PATH_MAX}; use a shorter XDG_RUNTIME_DIR"
+    )
+
+
+def socket_dir(prefix="foamy-kit-s-"):
+    """A new 0700 directory for a run's sockets whose paths fit
+    SOCKET_PATH_MAX: in the temp dir when that is short enough, else /tmp."""
+    full_prefix = f"{prefix}{os.getpid()}-"
+    for parent in dict.fromkeys((tempfile.gettempdir(), "/tmp")):
+        # mkdtemp adds 8 characters.
+        if socket_problem(Path(parent) / (full_prefix + "x" * 8) / "runtime") is None:
+            return Path(tempfile.mkdtemp(prefix=full_prefix, dir=parent))
+    raise SystemExit(socket_problem(Path("/tmp") / (full_prefix + "x" * 8) / "runtime"))
+
+
 def library_path(value=None):
     """LD_LIBRARY_PATH (or `value`) without an AppImage's bundled libraries."""
     value = os.environ.get("LD_LIBRARY_PATH", "") if value is None else value
@@ -77,10 +118,14 @@ def library_path(value=None):
 
 
 def isolated_path(value=None, *extra_bins):
-    """PATH (or `value`) without Omarchy's bin directories and $APPDIR."""
+    """PATH (or `value`) without Omarchy's bin directories, mise shims and $APPDIR."""
     value = os.environ.get("PATH", "/usr/bin:/bin") if value is None else value
     bins = host_bins(*extra_bins)
-    return ":".join(p for p in value.split(":") if p and os.path.realpath(p) not in bins and not in_appdir(p))
+    return ":".join(
+        p
+        for p in value.split(":")
+        if p and os.path.realpath(p) not in bins and not in_appdir(p) and not is_mise_shim_dir(p)
+    )
 
 
 # What isolate() drops unless display=True: the live compositor, Hyprland

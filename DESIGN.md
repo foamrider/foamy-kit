@@ -357,7 +357,7 @@ component instead of restating the rule. `check.sh` lints the rules marked *(lin
   entry). Arrays/objects are schema types (`array`, `object` + `validate`).
   Never a hand-built `setBarWidget` call or a plugin-local save queue.
 - **Letter shortcuts**: `onTextKey: function(text, modifiers)` and skip unless
-  `cursor.plain(modifiers)`. Tests emit with `cursor.emitTextKey(catcher, text)`.
+  `cursor.plain(modifiers)` *(lint: `unguarded-text-key`)*. Tests emit with `cursor.emitTextKey(catcher, text)`.
 - **Native helpers**: a helper process is the plugin's bundled binary,
   launched with `FoamyNative.command(pluginDir, name, args)` (never a
   hand-built path, never `python3`). When `FoamyNative.unavailable(exitCode)`
@@ -374,7 +374,7 @@ component instead of restating the rule. `check.sh` lints the rules marked *(lin
 - **Effects**: MultiEffect, ShaderEffect and layer effects draw nothing under
   the software renderer (Omarchy CPU rendering, the preview harness). Gate them
   with `layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software` and keep the
-  content readable without them.
+  content readable without them *(lint: `unguarded-effect`)*.
 
 ## Copy
 
@@ -393,7 +393,8 @@ fails without them).
 ## Lint
 
 `check.sh` fails on: `unqualified-color`, `bare-duration`, `sans-serif`,
-`radius-x2`, `hex-colour`, `unguarded-loop`, `raw-ipc`, `empty-glyph` (a
+`radius-x2`, `hex-colour`, `unguarded-loop`, `unguarded-effect`,
+`unguarded-text-key`, `raw-ipc`, `empty-glyph` (a
 `*Glyph { text: "" }`: an icon character was lost) and `pua-literal` (an
 icon-font character written literally; editors and tools strip them, so write
 `"\u{f0e7}"`). `--warn-pua` downgrades `pua-literal` to a warning. Kit files that own a

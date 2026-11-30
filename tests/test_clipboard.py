@@ -65,6 +65,10 @@ def catches_term(pid):
     return bool(caught & 1 << (signal.SIGTERM - 1))
 
 
+def _default_hup():
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
 def signalled(env, signum):
     """(exit code or the reason no signal was sent, stdout, stderr, producer
     pid, producer stopped within 1 s) for a `loaded` paste whose
@@ -78,7 +82,9 @@ def signalled(env, signum):
     # pipe open, and the wait below must still end with clipboard.sh.
     out, err = Path(f"{state}.out"), Path(f"{state}.err")
     with out.open("wb") as stdout, err.open("wb") as stderr:
-        proc = subprocess.Popen(["bash", str(HELPER), "clipboard"], env=env, stdout=stdout, stderr=stderr)
+        proc = subprocess.Popen(
+            ["bash", str(HELPER), "clipboard"], env=env, stdout=stdout, stderr=stderr, preexec_fn=_default_hup
+        )
     pid_file = Path(f"{state}.pid")
     try:
         deadline = time.monotonic() + 5
@@ -136,12 +142,18 @@ def killed(env, early, group_signal=None):
     pid_file.unlink(missing_ok=True)
     tag = uuid.uuid4().hex
     marker = f"FOAMY_TEST_READ={tag}".encode()
+
+    def _child_setup():
+        if group_signal is not None:
+            os.setsid()
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
     proc = subprocess.Popen(
         ["bash", str(HELPER), "clipboard"],
         env=dict(env, FOAMY_TEST_READ=tag),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=group_signal is not None,
+        preexec_fn=_child_setup,
     )
     children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children")
     try:
@@ -374,6 +386,20 @@ def main():
                 left == [],
                 f"still running: {left}",
             )
+
+        # Daemonized/IDE test runners start with SIGHUP ignored; clipboard.sh's
+        # SIGHUP trap must still be exercised with default disposition.
+        previous_hup = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            code, out, err, producer, gone = signalled(env, signal.SIGHUP)
+            left = killed(env, False, signal.SIGHUP)
+        finally:
+            signal.signal(signal.SIGHUP, previous_hup)
+        ok &= report(
+            "SIGHUP tests still exercise clipboard.sh's trap when the runner started with SIGHUP ignored",
+            code == 143 and out == b"" and err == b"" and gone and left == [],
+            f"exit {code}, left {left}, gone {gone}",
+        )
 
         # Load: a paste that takes 2.5 s (a slow machine) still pastes with
         # the stand-in timeout, and is killed by the real one.

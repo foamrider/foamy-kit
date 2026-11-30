@@ -103,11 +103,8 @@ RETIRED_HOSTS = {
 }
 HOSTS = {"4.5": Path(os.environ.get("FOAMY_HOST_45") or "/usr/share/omarchy/shell")}
 SCREEN = (1920, 1080)
-# sun_path is 108 bytes with its NUL; a longer socket path can't be bound.
-SOCKET_PATH_MAX = 107
-# Where qs binds its IPC socket under XDG_RUNTIME_DIR. Instance ids are 11
-# characters on Quickshell 0.3; 16 leaves room.
-QS_IPC_SOCKET = "quickshell/by-id/" + "x" * 16 + "/ipc.sock"
+SOCKET_PATH_MAX = hostenv.SOCKET_PATH_MAX
+QS_IPC_SOCKET = hostenv.QS_IPC_SOCKET
 SOCKET_PREFIX = "foamy-kit-s-"
 FAILURE_MARKERS = (
     "ReferenceError",
@@ -180,27 +177,11 @@ exit 127
 """
 
 
-def _socket_problem(runtime):
-    """Why qs's IPC socket under `runtime` can't be bound, or None."""
-    socket = Path(runtime) / QS_IPC_SOCKET
-    length = len(os.fsencode(str(socket)))
-    if length <= SOCKET_PATH_MAX:
-        return None
-    return (
-        f"harness: qs's IPC socket under {runtime} would be about {length} bytes, past the unix limit of "
-        f"{SOCKET_PATH_MAX}; use a shorter XDG_RUNTIME_DIR"
-    )
+_socket_problem = hostenv.socket_problem
 
 
 def _socket_dir():
-    """A new 0700 directory for a run's sockets whose paths fit
-    SOCKET_PATH_MAX: in the temp dir when that is short enough, else /tmp."""
-    prefix = f"{SOCKET_PREFIX}{os.getpid()}-"
-    for parent in dict.fromkeys((tempfile.gettempdir(), "/tmp")):
-        # mkdtemp adds 8 characters.
-        if _socket_problem(Path(parent) / (prefix + "x" * 8) / "runtime") is None:
-            return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
-    raise SystemExit(_socket_problem(Path("/tmp") / (prefix + "x" * 8) / "runtime"))
+    return hostenv.socket_dir(SOCKET_PREFIX)
 
 
 def host_variable(name):

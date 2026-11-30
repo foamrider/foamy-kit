@@ -110,8 +110,6 @@ kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scop
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*(#.*)?$/.exec(lines[i])
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var value = theme[keys[i]]
 kit/FoamyPalette.qml: import: Type FoamyPalette not declared as singleton in qmldir but using pragma Singleton
-kit/FoamyPalette.qml: missing-property: Member "background" not found on type "QObject" | readonly property color background: Commons.Color.popups.background
-kit/FoamyPalette.qml: missing-property: Member "text" not found on type "QObject" | readonly property color text: Commons.Color.popups.text
 kit/FoamyPeerIpc.qml: unqualified: Unqualified access | root.running = Math.max(0, root.running - 1)
 kit/FoamyPeerIpc.qml: unqualified: Unqualified access | root.running = Math.max(0, root.running - 1)
 kit/FoamyPopup.qml: incompatible-type: Cannot assign binding of type QObject to QQuickItem | readonly property Item bodyItem: bodyLoader.item

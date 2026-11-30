@@ -19,7 +19,7 @@ import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import KIT_ROOT, report, synced_demo  # noqa: E402
+from common import KIT_ROOT, harness, report, synced_demo  # noqa: E402
 
 
 def validate(plugin, *args, env=None, kit=KIT_ROOT):
@@ -219,8 +219,10 @@ def main():
 
     # A missing pinned tool is a failure that says what to do.
     empty = Path(tempfile.mkdtemp(prefix="foamy-kit-nomise-"))
+    clean_path = harness.hostenv.isolated_path()
     for tool in ("bash", "python3", "git", "dirname", "readlink"):
-        (empty / tool).symlink_to(shutil.which(tool))
+        target = sys.executable if tool == "python3" else shutil.which(tool, path=clean_path)
+        (empty / tool).symlink_to(target)
     env = dict(os.environ, PATH=str(empty))
     code, out = validate(plugin, "--only", "oxlint", env=env)
     ok &= report(

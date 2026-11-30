@@ -13,9 +13,19 @@ Rectangle {
   // foamy-lint: allow hex-colour
   property color noReason: "#123456"
   OpticalGlyph { width: 16; text: ""; color: "white" }
-  OpticalGlyph {
+    OpticalGlyph {
     width: 16
     Text { text: "inner" }
     text: ''
+  }
+  Item {
+    layer.enabled: true
+    layer.effect: MultiEffect { blurEnabled: true }
+  }
+  PanelKeyCatcher {
+    onTextKey: function (text) {
+      if (text === "s")
+        openSettings()
+    }
   }
 }

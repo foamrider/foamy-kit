@@ -37,6 +37,7 @@ omarchy bar set foamy.probe key 1 --json; echo "omarchy=$?"
 omarchy-probe-tool; echo "omarchy-probe-tool=$?"
 omarchy-shell shell ping; echo "omarchy-shell=$?"
 appimage-tool; echo "appimage-tool=$?"
+python3 -c 'print("py-ok")' >/dev/null 2>&1; echo "python3=$?"
 dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/dev/null 2>&1
 echo "system-bus=$?"
 dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/dev/null 2>&1
@@ -68,19 +69,25 @@ def main():
         user_bin.mkdir()
         omarchy_tree = work / "omarchy"
         (omarchy_tree / "bin").mkdir(parents=True)
+        mise_shims = work / "mise/shims"
+        mise_shims.mkdir(parents=True)
+        mise_wrappers = work / "mise/command-wrappers/bin"
+        mise_wrappers.mkdir(parents=True)
         marker = work / "a host command ran"
         for folder, name in (
             (appdir / "usr/bin", "appimage-tool"),
             (user_bin, "omarchy"),
             (omarchy_tree / "bin", "omarchy-probe-tool"),
+            (mise_shims, "python3"),
+            (mise_wrappers, "python3"),
         ):
-            (folder / name).write_text(f"#!/bin/sh\necho {name} >> '{marker}'\n")
+            (folder / name).write_text(f"#!/bin/sh\necho {name} >> '{marker}'\nexit 1\n")
             (folder / name).chmod(0o755)
         os.environ.update(
             {
                 "APPDIR": str(appdir),
                 "LD_LIBRARY_PATH": f"{appdir}/usr/lib:{work}/keep-lib",
-                "PATH": f"{appdir}/usr/bin:{user_bin}:{omarchy_tree}/bin:/usr/share/omarchy/bin:{saved.get('PATH', '/usr/bin:/bin')}",
+                "PATH": f"{appdir}/usr/bin:{mise_wrappers}:{mise_shims}:{user_bin}:{omarchy_tree}/bin:/usr/share/omarchy/bin:{saved.get('PATH', '/usr/bin:/bin')}",
                 "OMARCHY_PATH": str(omarchy_tree),
                 "PULSE_SERVER": "unix:/run/user/%d/pulse/native" % os.getuid(),
                 "PIPEWIRE_REMOTE": "pipewire-0",
@@ -97,11 +104,17 @@ def main():
             got.get("LD") == f"{work}/keep-lib",
             got.get("LD", ""),
         )
-        dropped = {os.path.realpath("/usr/share/omarchy/bin"), str(omarchy_tree / "bin"), str(appdir / "usr/bin")}
+        dropped = {
+            os.path.realpath("/usr/share/omarchy/bin"),
+            str(omarchy_tree / "bin"),
+            str(appdir / "usr/bin"),
+            str(mise_shims),
+            str(mise_wrappers),
+        }
         ok &= report(
-            "Omarchy's bin dirs and the AppImage's leave PATH",
-            bool(path) and not any(os.path.realpath(p) in dropped for p in path if p),
-            ", ".join(p for p in path if os.path.realpath(p) in dropped),
+            "Omarchy's bin dirs, mise shims and the AppImage's leave PATH",
+            bool(path) and not any(os.path.realpath(p) in dropped for p in path if p) and got.get("python3") == "0",
+            ", ".join(p for p in path if os.path.realpath(p) in dropped) or f"python3={got.get('python3')}",
         )
         ok &= report(
             "no host command ran (omarchy shadowed, omarchy-* and the AppImage tool gone)",

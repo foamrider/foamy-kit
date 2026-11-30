@@ -25,4 +25,17 @@ Rectangle {
   property color textColor: "red"
   OpticalGlyph { width: 16; text: "\u{f0e7}" }
   OpticalGlyph { text: root.glyph; Text { text: "" } }
+  Item {
+    readonly property bool gpu: GraphicsInfo.api !== GraphicsInfo.Software
+    layer.enabled: gpu
+    layer.effect: MultiEffect { blurEnabled: true }
+  }
+  PanelKeyCatcher {
+    onTextKey: function (text, modifiers) {
+      if (!cursor.plain(modifiers))
+        return
+      if (text === "s")
+        openSettings()
+    }
+  }
 }

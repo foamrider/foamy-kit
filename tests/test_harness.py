@@ -116,6 +116,17 @@ def long_tmpdir():
     saved = tempfile.tempdir
     tempfile.tempdir = str(long_tmp)
     try:
+        sock = harness.hostenv.socket_dir("foamy-plugin-s-")
+        try:
+            ok &= report(
+                "hostenv.socket_dir picks /tmp when TMPDIR exceeds the unix socket limit",
+                sock.parent == Path("/tmp")
+                and (sock.stat().st_mode & 0o777) == 0o700
+                and harness.hostenv.socket_problem(sock / "runtime") is None,
+                str(sock),
+            )
+        finally:
+            shutil.rmtree(sock, ignore_errors=True)
         run = harness.Run("4.5", HANG, prefix="foamy-kit-long-tmpdir-run-")
         try:
             run.start()
