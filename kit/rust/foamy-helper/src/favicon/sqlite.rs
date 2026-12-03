@@ -271,26 +271,38 @@ fn varint(bytes: &[u8], at: usize) -> Result<(u64, usize)> {
     unreachable!("a varint has at most nine bytes")
 }
 
+/// `fcntl(file, command, lock)` for `command` `F_OFD_SETLK` or
+/// `F_OFD_GETLK`. rustix has no byte-range OFD lock, so this is the crate's
+/// one raw `fcntl`.
+fn ofd_fcntl(file: &File, command: libc::c_int, lock: &mut libc::flock) -> io::Result<()> {
+    debug_assert!(command == libc::F_OFD_SETLK || command == libc::F_OFD_GETLK);
+    // SAFETY: both commands take a `struct flock *` as the third argument;
+    // `lock` is a valid, initialised, exclusive `struct flock` for the whole
+    // call (F_OFD_GETLK writes into it), and the fd is open for the lifetime
+    // of `file`.
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), command, std::ptr::from_mut(lock)) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// `fcntl(F_OFD_SETLK)` (`kind` `F_RDLCK`, `F_WRLCK` or `F_UNLCK`): false
 /// when another process holds a conflicting lock.
 fn ofd_lock(file: &File, kind: i32, start: i64, len: i64) -> io::Result<bool> {
-    let lock = libc::flock {
+    let mut lock = libc::flock {
         l_type: kind as libc::c_short,
         l_whence: libc::SEEK_SET as libc::c_short,
         l_start: start,
         l_len: len,
         l_pid: 0,
     };
-    // SAFETY: `lock` is a valid, initialised `struct flock` that outlives
-    // the call, and the fd is open for the lifetime of `file`.
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &lock) };
-    if rc == 0 {
-        return Ok(true);
-    }
-    let error = io::Error::last_os_error();
-    match error.raw_os_error() {
-        Some(libc::EAGAIN) | Some(libc::EACCES) => Ok(false),
-        _ => Err(error),
+    match ofd_fcntl(file, libc::F_OFD_SETLK, &mut lock) {
+        Ok(()) => Ok(true),
+        Err(error) => match error.raw_os_error() {
+            Some(libc::EAGAIN) | Some(libc::EACCES) => Ok(false),
+            _ => Err(error),
+        },
     }
 }
 
@@ -303,12 +315,7 @@ fn reserved_by_other(file: &File) -> io::Result<bool> {
         l_len: 1,
         l_pid: 0,
     };
-    // SAFETY: as in `ofd_lock`; F_OFD_GETLK writes into `lock`, which is a
-    // valid mutable `struct flock`.
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_GETLK, &mut lock) };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    ofd_fcntl(file, libc::F_OFD_GETLK, &mut lock)?;
     Ok(lock.l_type != libc::F_UNLCK as libc::c_short)
 }
 
