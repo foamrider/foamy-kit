@@ -17,8 +17,8 @@ description = "Bounded I/O, JSON lines, atomic files, locks and bounded child pr
 # foamy-notification-center). Pure Rust: a built-in read-only SQLite reader.
 favicon = ["dep:libc"]
 # seccomp-BPF filters, Landlock exec restriction, bubblewrap argv
-# (foamy-lock, foamy-github).
-sandbox = ["dep:libc", "dep:seccompiler", "dep:landlock"]
+# (foamy-lock, foamy-github). rustix's `thread` sets PR_SET_NO_NEW_PRIVS.
+sandbox = ["dep:libc", "dep:seccompiler", "dep:landlock", "rustix/thread"]
 # HTTPS: rustls with Graviola crypto (pure Rust + assembly, reproducible
 # cross-builds without a C compiler) and the system trust store
 # (foamy-train, foamy-lock, foamy-weather, foamy-syncthing).

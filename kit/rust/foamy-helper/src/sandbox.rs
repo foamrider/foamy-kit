@@ -322,37 +322,24 @@ impl BpfFilter {
     }
 }
 
-/// Sets `PR_SET_NO_NEW_PRIVS`; async-signal-safe.
+/// Sets `PR_SET_NO_NEW_PRIVS`; async-signal-safe (one raw prctl, no
+/// allocation).
 fn no_new_privs() -> io::Result<()> {
-    // SAFETY: prctl with integer arguments only.
-    if unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    rustix::thread::set_no_new_privs(true)?;
     Ok(())
 }
 
-/// Installs a seccomp program on the calling thread; async-signal-safe.
+/// Installs a seccomp program on the calling thread after setting
+/// `PR_SET_NO_NEW_PRIVS`; async-signal-safe. It runs between `fork` and
+/// `exec`, so the error mapping must not allocate: `io::Error` from an
+/// errno does not, and the other errors (an empty program; TSYNC, which
+/// `apply_filter` does not use) become `EINVAL`.
 fn install(program: &[sock_filter]) -> io::Result<()> {
-    no_new_privs()?;
-    let fprog = libc::sock_fprog {
-        len: program.len() as libc::c_ushort,
-        // `sock_filter` is `#[repr(C)]` with the kernel's layout.
-        filter: program.as_ptr() as *mut libc::sock_filter,
-    };
-    // SAFETY: `fprog` points to `program`, which outlives the call; the
-    // kernel copies the program.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_seccomp,
-            libc::SECCOMP_SET_MODE_FILTER,
-            0,
-            &fprog as *const libc::sock_fprog,
-        )
-    };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
+    match seccompiler::apply_filter(program) {
+        Ok(()) => Ok(()),
+        Err(seccompiler::Error::Prctl(error) | seccompiler::Error::Seccomp(error)) => Err(error),
+        Err(_) => Err(io::Error::from_raw_os_error(libc::EINVAL)),
     }
-    Ok(())
 }
 
 /// A Landlock ruleset that handles only "execute": a child restricted by it

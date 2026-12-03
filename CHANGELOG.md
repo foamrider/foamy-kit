@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.17.2 — 2026-12-03
+
+### Changed
+- The shared Rust crate has fewer `unsafe` blocks: 5 in production code
+  (11 before) and 3 in its tests (12 before). Safe calls replace raw libc
+  calls where one exists: `std::env::home_dir` for the passwd lookup of the
+  favicon reader, `seccompiler::apply_filter` to install the seccomp
+  program, and `rustix::thread::set_no_new_privs`. The two OFD lock calls
+  share one `fcntl` wrapper, and the sandbox tests share one raw syscall
+  helper. The public API is the same, so `foamy-helper` stays at 0.1.3.
+
+  Two details differ. With `HOME` unset, the home directory comes from the
+  standard library's passwd lookup, which uses a 512-byte buffer on musl
+  (16 KiB before). An empty seccomp program is refused with `EINVAL` before
+  the process sets no-new-privileges; `BpfFilter` never builds an empty one.
+
+  **Plugin change: sync and rebuild the native helper.** The crate's
+  `sandbox` feature now turns on `rustix/thread`. No package is new, so
+  `Cargo.lock` stays as it is.
+
 ## 0.17.1 — 2026-11-27
 
 ### Fixed
