@@ -15,8 +15,13 @@ import "plugin/kit"
 // dropped after newer typing, clear(), focus loss, hiding or disabling;
 // hiding clears a paste error and takes the keys of a focused area or
 // field, ending its edit once; middle-click pastes the primary
-// selection), never Qt's own clipboard; typing at maximumLength drops the
-// key instead of the text's end; the height grows from minimumHeight to
+// selection; a middle release that reaches the editor itself finds it
+// read-only and pastes through the helper too, with the view where it was
+// scrolled, unless it only ends a left-button selection or the area is
+// cleared, loses the focus or hides first; a key right after it is typed,
+// not taken by a window shortcut), never Qt's own clipboard;
+// typing at maximumLength drops the key instead of the text's end; the
+// height grows from minimumHeight to
 // maximumHeight and then scrolls to the caret; accessibility and the menu;
 // `quiet` on both fields (no fill or border at rest, the usual field under
 // the cursor or with the focus, the text where a plain field puts it);
@@ -37,6 +42,17 @@ ShellRoot {
   property int fieldFinished: 0
   property int saves: 0
   property int escapes: 0
+  // Each release the area's editor itself got: {button, editable}.
+  property var releases: []
+  // Times the window's shortcut on X ran (it must never take a typed x).
+  property int shortcuts: 0
+  // Times Qt's press-and-hold time passed on the editor.
+  property int holds: 0
+  // "cancel": the next time the editor becomes editable again, a handler
+  // calls cancelPaste(). "block" or "unblock": the next time the area's editor becomes
+  // read-only, or editable again, a handler loads another text (as a
+  // caller's handler of the editor can).
+  property string swap: ""
   // inputActiveFocus as each field's editingFinished handler reads it.
   property var areaFocusAtFinish: null
   property var fieldFocusAtFinish: null
@@ -172,6 +188,51 @@ ShellRoot {
           maximumLength: shell.createdLimit
         }
       }
+    }
+    Connections {
+      target: area.editorItem
+      function onReleased(event) {
+        shell.releases.push({
+          button: event.button,
+          editable: !area.editorItem.readOnly
+        })
+      }
+      function onPressAndHold(event) {
+        shell.holds++
+      }
+    }
+    Connections {
+      target: area.editorItem
+      enabled: shell.swap !== ""
+      function onReadOnlyChanged() {
+        if (shell.swap === "cancel") {
+          if (!area.editorItem.readOnly) {
+            shell.swap = ""
+            area.cancelPaste()
+          }
+          return
+        }
+        if (area.editorItem.readOnly !== (shell.swap === "block"))
+          return
+        var text = shell.swap === "block" ? "NEW" : "NEXT"
+        shell.swap = ""
+        area.text = text
+        area.cursorPosition = 1
+      }
+    }
+    Shortcut {
+      sequence: "X"
+      onActivated: shell.shortcuts++
+    }
+    // A two-key shortcut and a disabled one with the same first key: after
+    // F8, Qt sends "a" to the focused item with no shortcut override.
+    Shortcut {
+      sequence: "F8,B"
+      onActivated: shell.shortcuts++
+    }
+    Shortcut {
+      sequence: "F8,A"
+      enabled: false
     }
     Item {
       TestEvent {
@@ -506,20 +567,431 @@ ShellRoot {
         probe.text = ""
         probe.paste()
         eq(probe.text, "sentinel", "Qt's clipboard was never written")
-        shell.contextMenu(area, function () {
-          return shell.finished
-        }, "area", function () {
-          shell.contextMenu(after, function () {
-            return shell.fieldFinished
-          }, "field", function () {
-            shell.menuHiding(area, function () {
-              return shell.finished
-            }, "area", function () {
-              shell.menuHiding(after, function () {
-                return shell.fieldFinished
-              }, "field", shell.sizing)
+        shell.middleReleaseAtEditor()
+      })
+    })
+  }
+
+  // A middle release that reaches the editor itself, not the field's
+  // middle-click area (the editor holds the pointer for another button):
+  // Qt would paste the primary selection on its own there. As in
+  // tests/qml/TextField.qml (its comment says what this can and cannot
+  // show offscreen): the editor is read-only when the release arrives, and
+  // the text comes from the bounded helper, at the editor's press.
+  function middleReleaseAtEditor() {
+    var editor = area.editorItem
+    var rect = editor.positionToRectangle(1)
+    var edits = shell.edits
+    shell.releases = []
+    ev.mousePress(editor, rect.x + 1, rect.y + rect.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+    ev.mouseRelease(editor, rect.x + 1, rect.y + rect.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+    eq(shell.releases, [
+      {
+        button: Qt.MiddleButton,
+        editable: false
+      }
+    ], "the editor is read-only when a middle release reaches it (editable, Qt reads the whole primary selection)")
+    // The editor is read-only until then, and a read-only editor leaves
+    // the key to the window's shortcut.
+    var shortcuts = shell.shortcuts
+    type("x")
+    eq(area.text, "axfolderb", "a key right after the release is typed, at the press")
+    eq(shell.shortcuts, shortcuts, "and no window shortcut takes it")
+    key(Qt.Key_Backspace)
+    wait.waitFor(function () {
+      return !area.pasteRunning
+    }, 10000, function () {
+      eq(area.text, "afolderb", "and the paste it overtook is dropped")
+      shell.releases = []
+      ev.mousePress(editor, rect.x + 1, rect.y + rect.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+      ev.mouseRelease(editor, rect.x + 1, rect.y + rect.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+      edits = shell.edits
+      wait.waitFor(function () {
+        return shell.edits === edits + 1 && !area.pasteRunning
+      }, 10000, function () {
+        eq([area.text, area.cursorPosition], ["afolderfolderb", 7], "the release pastes through the helper, where the editor was pressed")
+        check(!editor.readOnly && area.inputActiveFocus, "the editor edits again and has the keys")
+        shell.selectingMiddleRelease()
+      }, "a middle release at the editor pastes")
+    }, "the overtaken paste ends")
+  }
+
+  // Calls `then` after the event loop has turned (a queued end of the
+  // block has run by then).
+  function turn(then) {
+    var timer = Qt.createQmlObject("import QtQuick; Timer { interval: 50 }", shell)
+    timer.triggered.connect(function () {
+      timer.destroy()
+      then()
+    })
+    timer.start()
+  }
+
+  // A middle release while Qt selects with the left button only ends the
+  // selection (Qt pastes nothing then): the area leaves it to Qt. Once
+  // another button was pressed, Qt selects no more and would paste: the
+  // editor is read-only again.
+  function selectingMiddleRelease() {
+    var editor = area.editorItem
+    var y = editor.positionToRectangle(1).y + editor.positionToRectangle(1).height / 2
+    var edits = shell.edits
+    shell.releases = []
+    ev.mousePress(editor, editor.positionToRectangle(1).x, y, Qt.LeftButton, Qt.NoModifier, -1)
+    ev.mouseMove(editor, editor.positionToRectangle(4).x, y, -1, Qt.LeftButton, Qt.NoModifier)
+    ev.mouseMove(editor, editor.positionToRectangle(7).x, y, -1, Qt.LeftButton, Qt.NoModifier)
+    eq(editor.selectedText, "folder", "a left drag selects")
+    ev.mouseRelease(editor, editor.positionToRectangle(7).x, y, Qt.MiddleButton, Qt.NoModifier, -1)
+    eq(shell.releases, [
+      {
+        button: Qt.MiddleButton,
+        editable: true
+      }
+    ], "a middle release that ends a left selection leaves the editor alone")
+    turn(function () {
+      eq([area.text, editor.selectedText, area.pasteRunning, shell.edits], ["afolderfolderb", "folder", false, edits], "the text and the selection stay, nothing is pasted")
+      // Left held (a plain press: Qt selects), then the back button
+      // pressed: Qt selects no more, a middle release would paste. (The
+      // back button stays down: TestEvent's release would end the hold.)
+      shell.releases = []
+      ev.mousePress(editor, editor.positionToRectangle(1).x + 1, y, Qt.LeftButton, Qt.NoModifier, -1)
+      ev.mousePress(editor, editor.positionToRectangle(1).x + 1, y, Qt.BackButton, Qt.NoModifier, -1)
+      ev.mouseRelease(editor, editor.positionToRectangle(1).x + 1, y, Qt.MiddleButton, Qt.NoModifier, -1)
+      eq(shell.releases, [
+        {
+          button: Qt.MiddleButton,
+          editable: false
+        }
+      ], "after another button's press the editor is read-only at a middle release")
+      wait.waitFor(function () {
+        return shell.edits === edits + 1 && !area.pasteRunning
+      }, 10000, function () {
+        eq(area.text, "afolderfolderfolderb", "and the release pastes through the helper")
+        // Left held without a drag: Qt holds the press back and drops it
+        // after the press-and-hold time, so it never began to select and
+        // would paste at a middle release.
+        shell.holds = 0
+        shell.releases = []
+        ev.mousePress(editor, editor.positionToRectangle(1).x + 1, y, Qt.LeftButton, Qt.NoModifier, -1)
+        wait.waitFor(function () {
+          return shell.holds === 1
+        }, 10000, function () {
+          ev.mouseRelease(editor, editor.positionToRectangle(1).x + 1, y, Qt.MiddleButton, Qt.NoModifier, -1)
+          eq(shell.releases, [
+            {
+              button: Qt.MiddleButton,
+              editable: false
+            }
+          ], "after a left press Qt dropped (press and hold) the editor is read-only at a middle release")
+          wait.waitFor(function () {
+            return shell.edits === edits + 2 && !area.pasteRunning
+          }, 10000, function () {
+            eq(area.text, "afolderfolderfolderfolderb", "and that release pastes through the helper")
+            shell.dragAfterHeldDoubleClick()
+          }, "the middle release after a long press pastes")
+        }, "Qt's press-and-hold time passes")
+      }, "the middle release after another button pastes")
+    })
+  }
+
+  // The area's press-and-hold handler does not take the hold, so Qt goes
+  // on with the left press as without it: a double click held past that
+  // time still extends its selection by words when the pointer moves.
+  function dragAfterHeldDoubleClick() {
+    var editor = area.editorItem
+    area.text = "one two"
+    var at = editor.positionToRectangle(1)
+    var y = at.y + at.height / 2
+    shell.holds = 0
+    ev.mouseClick(editor, at.x + 1, y, Qt.LeftButton, Qt.NoModifier, -1)
+    ev.mousePress(editor, at.x + 1, y, Qt.LeftButton, Qt.NoModifier, -1)
+    ev.mouseDoubleClick(editor, at.x + 1, y, Qt.LeftButton, Qt.NoModifier, -1)
+    eq(editor.selectedText, "one", "a double click selects a word, its second press held")
+    wait.waitFor(function () {
+      return shell.holds === 1
+    }, 10000, function () {
+      ev.mouseMove(editor, editor.positionToRectangle(5).x, y, -1, Qt.LeftButton, Qt.NoModifier)
+      ev.mouseMove(editor, editor.positionToRectangle(6).x, y, -1, Qt.LeftButton, Qt.NoModifier)
+      eq(editor.selectedText, "one two", "after Qt's press-and-hold time a drag still extends the selection by words")
+      ev.mouseRelease(editor, editor.positionToRectangle(6).x, y, Qt.LeftButton, Qt.NoModifier, -1)
+      eq(editor.selectedText, "one two", "and the release keeps it")
+      shell.middleReleaseKeepsScroll()
+    }, "Qt's press-and-hold time passes on a double click")
+  }
+
+  // The block moves the editor's cursor to the end, which scrolls a long
+  // text; the view is back where it was when the paste lands in it.
+  function middleReleaseKeepsScroll() {
+    var editor = area.editorItem
+    area.text = "line\n".repeat(60)
+    area.cursorPosition = 150
+    // The column places the fields under the grown area when it is polished.
+    turn(function () {
+      // A whole pixel, as Qt keeps the view when text is inserted.
+      area.contentY = Math.floor(area.contentY)
+      var before = area.contentY
+      check(before > 0 && before < area.contentHeight - area.height, "the long text is scrolled to its middle: " + before)
+      var position = editor.positionAt(editor.leftPadding + 2, before + area.height / 2)
+      var rect = editor.positionToRectangle(position)
+      var edits = shell.edits
+      ev.mousePress(editor, rect.x + 1, rect.y + rect.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+      ev.mouseRelease(editor, rect.x + 1, rect.y + rect.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+      wait.waitFor(function () {
+        return shell.edits === edits + 1 && !area.pasteRunning
+      }, 10000, function () {
+        eq([area.text.length, area.cursorPosition], [306, position + 6], "the release pastes in the view")
+        eq(area.contentY, before, "and the view stays where it was scrolled")
+        shell.cancelledMiddleRelease()
+      }, "the middle release in a scrolled area pastes")
+    })
+  }
+
+  // The paste of a middle release is dropped when the area is cleared,
+  // loses the focus or hides before it starts; the editor edits again, and
+  // the area does not take the focus back.
+  function cancelledMiddleRelease() {
+    var editor = area.editorItem
+    var chord = function () {
+      var rect = editor.positionToRectangle(2)
+      ev.mousePress(editor, rect.x + 1, rect.y + rect.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+      ev.mouseRelease(editor, rect.x + 1, rect.y + rect.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+      check(editor.readOnly, "the release blocks the editor")
+    }
+    area.text = "abcd"
+    chord()
+    area.clear()
+    turn(function () {
+      eq([area.text, area.pasteRunning, editor.readOnly], ["", false, false], "clear() right after the release: nothing is pasted, the editor edits again")
+      type("abcd")
+      chord()
+      after.focusInput()
+      turn(function () {
+        eq([area.text, area.pasteRunning, editor.readOnly], ["abcd", false, false], "focus moved right after the release: nothing is pasted")
+        check(after.inputActiveFocus && !area.inputActiveFocus, "and the area does not take the focus back")
+        area.focusInput()
+        chord()
+        area.visible = false
+        turn(function () {
+          eq([area.text, area.pasteRunning, editor.readOnly], ["abcd", false, false], "hidden right after the release: nothing is pasted")
+          area.visible = true
+          check(!area.inputActiveFocus, "and the area shown again has not taken the focus")
+          area.focusInput()
+          type("e")
+          eq(area.text, "abcde", "typing works when it is shown again")
+          // The column puts the shown area back in its place at the next
+          // layout pass; a press before that would land on its neighbour.
+          turn(function () {
+            shell.unfocusedMiddleRelease(chord)
+          })
+        })
+      })
+    })
+  }
+
+  // A middle release at an editor that does not have the focus, or in an
+  // area disabled right after it, reads nothing: the slow stand-in would
+  // still be running.
+  function unfocusedMiddleRelease(chord) {
+    var editor = area.editorItem
+    setClipboard("delayed", function () {
+      var at = editor.positionToRectangle(2)
+      // The press gives the editor the focus; it goes away before the
+      // release.
+      ev.mousePress(editor, at.x + 1, at.y + at.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+      after.focusInput()
+      ev.mouseRelease(editor, at.x + 1, at.y + at.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+      check(editor.readOnly, "the editor without the focus is read-only at a middle release too")
+      turn(function () {
+        eq([area.text, area.pasteRunning, editor.readOnly], ["abcde", false, false], "a release at an editor without the focus: no paste starts, the editor edits again")
+        check(after.inputActiveFocus && !area.inputActiveFocus, "and the focus stays where it was")
+        // The focus comes back before the block ends: still no paste.
+        ev.mousePress(editor, at.x + 1, at.y + at.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+        after.focusInput()
+        ev.mouseRelease(editor, at.x + 1, at.y + at.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+        area.focusInput()
+        turn(function () {
+          eq([area.text, area.pasteRunning, editor.readOnly], ["abcde", false, false], "the focus back right after such a release: no paste starts")
+          chord()
+          area.enabled = false
+          turn(function () {
+            eq([area.text, area.pasteRunning, editor.readOnly], ["abcde", false, false], "disabled right after the release: no paste starts")
+            area.enabled = true
+            area.focusInput()
+            setClipboard("normal", function () {
+              shell.replacedAfterMiddleRelease(chord)
             })
           })
+        })
+      })
+    })
+  }
+
+  // A caller that replaces the draft right after the release (it loads
+  // another item's text): the queued paste belongs to the old text. It is
+  // dropped, and the caret or selection the caller set stays.
+  function replacedAfterMiddleRelease(chord) {
+    var editor = area.editorItem
+    chord()
+    area.text = "NEW"
+    area.cursorPosition = 1
+    turn(function () {
+      eq([area.text, area.cursorPosition, area.pasteRunning, editor.readOnly], ["NEW", 1, false, false], "the draft replaced right after the release: nothing is pasted, the new caret stays")
+      chord()
+      area.text = "other text"
+      area.select(8, 2)
+      turn(function () {
+        eq([area.text, area.selectionStart, area.selectionEnd, area.cursorPosition, area.pasteRunning], ["other text", 2, 8, 2, false], "and the new selection stays, with its caret")
+        type("x")
+        eq(area.text, "otxxt", "typing replaces that selection: the editor edits again")
+        // A new text taller than the area, its caret near the start: the
+        // view stays at the start too.
+        chord()
+        area.text = "line\n".repeat(30)
+        area.cursorPosition = 10
+        turn(function () {
+          eq([area.cursorPosition, area.contentY], [10, 0], "a long new text keeps its caret and its view")
+          shell.replacedDuringBlock(chord)
+        })
+      })
+    })
+  }
+
+  // A handler of the caller that runs while the editor becomes read-only,
+  // or editable again, loads another text: the paste is dropped there too,
+  // and the handler's caret stays.
+  function replacedDuringBlock(chord) {
+    var editor = area.editorItem
+    area.text = "abcd"
+    shell.swap = "block"
+    chord()
+    turn(function () {
+      eq([area.text, area.cursorPosition, area.pasteRunning, editor.readOnly, shell.swap], ["NEW", 1, false, false, ""], "a text loaded while the editor became read-only: nothing is pasted, its caret stays")
+      area.text = "abcd"
+      shell.swap = "unblock"
+      chord()
+      turn(function () {
+        eq([area.text, area.cursorPosition, area.pasteRunning, editor.readOnly, shell.swap], ["NEXT", 1, false, false, ""], "a text loaded while the editor became editable again: nothing is pasted, its caret stays")
+        area.text = "abcd"
+        shell.swap = "cancel"
+        chord()
+        turn(function () {
+          wait.waitFor(function () {
+            return !area.pasteRunning
+          }, 10000, function () {
+            eq([area.text, editor.readOnly, shell.swap], ["abcd", false, ""], "cancelPaste() while the editor became editable again: nothing is pasted")
+            shell.keyAfterPartialShortcut(chord)
+          }, "a cancelled paste ends")
+        })
+      })
+    })
+  }
+
+  // A key that has no shortcut override before it (the one after the first
+  // key of a two-key shortcut), right after the release, is typed where
+  // the release pastes; the paste is then late.
+  function keyAfterPartialShortcut(chord) {
+    area.text = "abcd"
+    key(Qt.Key_F8)
+    chord()
+    var shortcuts = shell.shortcuts
+    type("a")
+    eq([area.text, shell.shortcuts], ["abacd", shortcuts], "a key without a shortcut override, right after the release, is typed at the press")
+    wait.waitFor(function () {
+      return !area.pasteRunning
+    }, 10000, function () {
+      eq(area.text, "abacd", "and the paste it overtook is dropped")
+      shell.clickAfterMiddleRelease(chord)
+    }, "the overtaken paste ends")
+  }
+
+  // A left click that arrives right after that release, before the event
+  // loop turns, is the newer gesture: its caret stays and nothing is
+  // pasted.
+  function clickAfterMiddleRelease(chord) {
+    var editor = area.editorItem
+    area.text = "abcdefgh"
+    chord()
+    var at = editor.positionToRectangle(6)
+    ev.mouseClick(editor, at.x + 1, at.y + at.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+    eq([area.cursorPosition, editor.readOnly], [6, false], "a left click right after the release sets the caret, the editor edits again")
+    type("x")
+    eq(area.text, "abcdefxgh", "typing goes where that click was")
+    turn(function () {
+      wait.waitFor(function () {
+        return !area.pasteRunning
+      }, 10000, function () {
+        eq([area.text, area.cursorPosition], ["abcdefxgh", 7], "and the release it overtook pastes nothing")
+        area.text = "abcdefgh"
+        chord()
+        ev.mouseClick(editor, at.x + 1, at.y + at.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+        turn(function () {
+          wait.waitFor(function () {
+            return !area.pasteRunning
+          }, 10000, function () {
+            eq([area.text, area.cursorPosition], ["abcdefgh", 6], "the click alone: nothing is pasted, its caret stays")
+            // A plain middle click is a newer gesture too: it pastes, at
+            // its own place.
+            chord()
+            var point = editor.mapToItem(area, at.x + 1, at.y + at.height / 2)
+            ev.mouseClick(area, point.x, point.y, Qt.MiddleButton, Qt.NoModifier, -1)
+            turn(function () {
+              wait.waitFor(function () {
+                return !area.pasteRunning
+              }, 10000, function () {
+                eq([area.text, area.cursorPosition], ["abcdeffoldergh", 12], "a middle click right after the release pastes where it was clicked")
+                shell.clickInScrolledText()
+              }, "the newer middle click's paste ends")
+            })
+          }, "the overtaken paste ends")
+        })
+      }, "the overtaken paste ends")
+    })
+  }
+
+  // The block scrolls a long text to its end for a moment. A click that
+  // comes before the block ends still lands on the character the user
+  // saw there.
+  function clickInScrolledText() {
+    var editor = area.editorItem
+    area.text = "line\n".repeat(60)
+    area.cursorPosition = 150
+    turn(function () {
+      area.contentY = Math.floor(area.contentY)
+      var before = area.contentY
+      check(before > 0 && before < area.contentHeight - area.height, "the long text is scrolled to its middle: " + before)
+      var seen = editor.positionAt(20, before + area.height / 4)
+      var rect = editor.positionToRectangle(seen)
+      // Where that character is in the area, as shown now.
+      var point = editor.mapToItem(area, rect.x + 1, rect.y + rect.height / 2)
+      var press = editor.positionToRectangle(editor.positionAt(20, before + area.height / 2))
+      ev.mousePress(editor, press.x + 1, press.y + press.height / 2, Qt.BackButton, Qt.NoModifier, -1)
+      ev.mouseRelease(editor, press.x + 1, press.y + press.height / 2, Qt.MiddleButton, Qt.NoModifier, -1)
+      check(editor.readOnly, "the release blocks the editor")
+      ev.mouseClick(area, point.x, point.y, Qt.LeftButton, Qt.NoModifier, -1)
+      eq([area.cursorPosition, area.contentY], [seen, before], "a click right after the release, in a scrolled text, lands on the character shown there")
+      turn(function () {
+        wait.waitFor(function () {
+          return !area.pasteRunning
+        }, 10000, function () {
+          eq([area.text.length, area.cursorPosition, area.contentY], [300, seen, before], "and nothing is pasted, the view stays")
+          shell.menus()
+        }, "the overtaken paste ends")
+      })
+    })
+  }
+
+  function menus() {
+    shell.contextMenu(area, function () {
+      return shell.finished
+    }, "area", function () {
+      shell.contextMenu(after, function () {
+        return shell.fieldFinished
+      }, "field", function () {
+        shell.menuHiding(area, function () {
+          return shell.finished
+        }, "area", function () {
+          shell.menuHiding(after, function () {
+            return shell.fieldFinished
+          }, "field", shell.sizing)
         })
       })
     })
