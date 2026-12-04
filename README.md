@@ -51,8 +51,8 @@ edited in a plugin: change it here, then sync.
 | FoamyTabs | `FoamyTabs.qml` | Tab row under the hero band: content-width underline tabs with icon, label and count, one open; labels elide from the last tab; one cursor stop with ←/→ between tabs, RTL, never assigns over the caller's `value` |
 | FoamyBoundedCollector | `FoamyBoundedCollector.qml` | A Process's stdout or stderr with a memory bound, in place of StdioCollector: keeps the start of the stream, at most `limit` characters (65536), drops the rest as it arrives and says so (`truncated`), and after a cut keeps nothing more until `clear()`; `text` read in `exited`, `clear()` in `started`. A character split between two pipe reads shows as U+FFFD (exact for ASCII or a stream in one read). A plugin synced before 0.14.0 adds it with `sync.sh <plugin> --add FoamyBoundedCollector` |
 | FoamyClipboard | `FoamyClipboard.qml`, `clipboard.sh` | Bounded clipboard read for a plugin that draws its own input and pastes without Qt: `start(primary)`, `read(text)` / `failed(message)` signals, one read at a time; `clipboard.sh` runs `wl-paste` under a 2 s kill deadline, at most 16 KiB of text without NUL, line breaks as spaces (kept as `\n` with `multiline`) |
-| SafeTextField | `SafeTextField.qml` | Text field with bounded, out-of-process paste (through FoamyClipboard), `maximumLength`; `masked: true` for secrets: shows only •, value in `secretText`, no copy/cut/undo, no clipboard or primary-selection writes; styled `runs` ({text, color}) drawn over its own glyphs, plain text when they don't match or text is selected |
-| SafeTextArea | `SafeTextArea.qml` | Multi-line SafeTextField: the same bounded paste with line breaks kept, `maximumLength`, wrapping, `minimumHeight`/`maximumHeight` (scrolls past it), Enter for a newline, `keyPressed` hook (Ctrl+Enter), `editingFinished` on focus loss |
+| SafeTextField | `SafeTextField.qml` | Text field with bounded, out-of-process paste (its own `Process` runs `clipboard.sh`; also for a middle release in a chord with another button, which Qt would paste itself), `maximumLength`; `masked: true` for secrets: shows only •, value in `secretText`, no copy/cut/undo, no clipboard or primary-selection writes; styled `runs` ({text, color}) drawn over its own glyphs, plain text when they don't match or text is selected |
+| SafeTextArea | `SafeTextArea.qml` | Multi-line SafeTextField: the same bounded paste (through FoamyClipboard) with line breaks kept, `maximumLength`, wrapping, `minimumHeight`/`maximumHeight` (scrolls past it), Enter for a newline, `keyPressed` hook (Ctrl+Enter), `editingFinished` on focus loss |
 | FoamyNumberField | `FoamyNumberField.qml`, `FoamyTextSettingField.qml` | Binding-safe numeric and text settings fields: draft, Enter/focus-out commit, Escape restore, step, validation, compact one-row form for short values |
 | FoamySettings | `FoamySettingsPage/Header/Section/Error/State.qml`, `FoamyToggle.qml` | Settings page skeleton (wheel scrolling, `ensureVisible`, section `info`, a centred `columnWidth` on a wide page), plain toggle rows, open/close state |
 | FoamyCursor | `FoamyCursor.qml`, `FoamyCursorSurface.qml` | Single keyboard/pointer cursor model and row surface |
@@ -62,6 +62,16 @@ edited in a plugin: change it here, then sync.
 | FoamyNative | `FoamyNative.js`, `node-loader.cjs`, `native/native.py`, `native/build-native.sh`, `rust/release.toml`, `rust/foamy-helper/**`, `rust-toolchain.toml` and `.github/workflows/verify-native.yml` (plugin root) | Launch the plugin's bundled helper `bin/<arch>/<name>`, the shared Rust crate `foamy-helper`, the pinned toolchain and release profile, the build tool, and the CI workflow that rebuilds and attests the binaries. Opt-in: `sync.sh <plugin> --add FoamyNative` ([Native helpers](#native-helpers)) |
 
 Each file's header documents its API. Dependencies are in `kit/components.json`.
+
+Paste bounds: SafeTextField, SafeTextArea and FoamyClipboard read the
+clipboard and the primary selection only through `clipboard.sh` (2 s, 16 KiB).
+One path stays outside it. With an assistive technology bridge active
+(AT-SPI), an assistive client can call Qt's own paste action on a field's
+editor (the EditableText `PasteText` method); Qt then reads the whole
+clipboard text itself, on the UI thread, before any QML code runs (`qtbase`
+`src/gui/accessible/linux/atspiadaptor.cpp`). Qt does not check first that
+the editor is editable, so this holds for a masked field too; what Qt writes
+there clears the field. The kit cannot close this from QML.
 
 ## Sync
 
@@ -1244,7 +1254,8 @@ follow (`test_wheel.py`, which also prints how far Qt's own Flickable gets per
 notch).
 A plain SafeTextField through real keys, the mouse and real pastes
 (`test_text_field.py`: paste races and refusals, undo and redo, scrolling, the
-primary selection, maximumLength, Shift+Insert, Tab and Return).
+primary selection by a middle click and by a middle release that reaches the
+editor itself, maximumLength, Shift+Insert, Tab and Return).
 `tests/fixtures/demo-plugin` is a reference plugin built only from the kit.
 FoamyNative (0.5.0): `native.test.cjs` (command builder and the real `bash
 exec` launch: arguments verbatim, exit 126/127) and `test_native.py` (subdirectory

@@ -340,6 +340,15 @@ ShellRoot {
     type("Z")
     masks(secret, "Z", "typing over a mouse selection")
     eq(clipboardText(), "sentinel", "mouse selection writes no clipboard")
+    // A middle release at the editor itself (it holds the pointer for
+    // another button; tests/qml/TextField.qml): a masked editor is
+    // read-only, Qt pastes nothing there, and the field leaves it alone.
+    type("ab")
+    ev.mousePress(editor, at(0), y, Qt.BackButton, Qt.NoModifier, -1)
+    ev.mouseRelease(editor, at(0), y, Qt.MiddleButton, Qt.NoModifier, -1)
+    type("c")
+    masks(secret, "Zabc", "a middle release at the masked editor moves nothing")
+    check(!secret.pasteRunning, "a middle release at the masked editor starts no paste")
     shell.pasting()
   }
 

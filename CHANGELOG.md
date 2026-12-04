@@ -1,5 +1,97 @@
 # Changelog
 
+## 0.17.3 — 2026-12-04
+
+### Fixed
+- SafeTextField and SafeTextArea still let Qt paste the primary selection
+  itself, outside `clipboard.sh`. Qt reads the whole selection on the UI
+  thread, with no size limit, when a middle release reaches an editable
+  TextArea that is not selecting with the left button
+  (`QQuickTextControlPrivate::mouseReleaseEvent`, Qt 6.12). The fields'
+  middle-click area takes a plain middle click, but the editor still got the
+  release while it held the pointer for another button. For example: left
+  pressed in the field, middle pressed outside it, left released, then
+  middle released; or middle pressed outside it, left pressed and released
+  in the field, then middle released. A right, back or forward button held
+  on the field gives the editor the pointer in the same way. A masked field was not open to this: its editor
+  is read-only.
+
+  The editor is now read-only when such a middle release reaches it. The
+  TextArea's `released` signal comes before Qt's own handling of the
+  release, and Qt pastes only into an editable editor. Right after, the
+  field makes the editor editable again, scrolls the view back to where it
+  was, puts the cursor where the editor was last pressed and pastes through
+  `clipboard.sh`, as a middle click does. A key that arrives before that is
+  typed there too, and no window shortcut takes it; this holds also for a
+  key that Qt delivers with no shortcut override before it (after the first
+  key of a multi-key shortcut, or sent by an input method). A mouse press
+  on the field that arrives before that is the newer gesture: the editor
+  edits again at once, the caret goes where that press puts it (the view
+  is back in its place as soon as the editor is read-only, so the press
+  lands on the character shown there), and the release pastes nothing; a
+  plain middle click then pastes at its own place. The paste is also dropped when `cancelPaste()` is
+  called or the field is cleared, hidden, disabled or loses the focus
+  first; the field never takes the focus back for it, and an editor that
+  did not have the focus at the release does not paste when the focus comes
+  back. It is also dropped when the text changes first (a caller loads
+  another draft, also from a handler that runs while the editor changes
+  between read-only and editable): the new text, and the caret or selection
+  set in it, stay as they are, and so does its view. Before the editor is
+  made read-only, a text that an input method is composing ends as it does
+  for a click elsewhere in the text: the input method commits it, or Qt
+  drops it (Wayland `text-input-v3` has no commit from the client). The
+  input method's own handling of a click in the composed text does not run
+  for this release.
+
+  A middle release that only ends a left-button selection is left to Qt, as
+  before: Qt pastes nothing then, and the selection stays. The fields
+  follow Qt's own "selecting" flag for this (set on every press, cleared
+  when a release ends the selection, and never set when Qt drops a left
+  press after its press-and-hold time). Where the fields cannot follow Qt
+  they take the safe side and treat a middle release as one Qt would paste:
+  after a double click whose second press is held past the press-and-hold
+  time, after a left drag when another button is then pressed on the field
+  and held past that time (Qt drops that press and goes on selecting),
+  after a change of mode (`masked`) while the left button is held, and for
+  a release in a text that an input method is composing (Qt gives that
+  release to the input method first). The selection is then dropped and
+  the bounded paste goes in where the editor was last pressed. A plain
+  middle click and a masked field work as before.
+
+  Tested in `test_text_field.py`, `test_text_area.py` and `test_masked.py`:
+  a middle release sent to the editor while the back button holds the
+  pointer finds it read-only, the text comes from the stand-in `wl-paste`
+  with `--primary`, a long text stays scrolled where it was, and typing,
+  undo, a left drag and a double click work after it; a middle release
+  during a left drag changes nothing; after another button's press or a
+  dropped long press, or a change of mode during a left press, the editor
+  is read-only again; `clear()`, a focus change, hiding or disabling right
+  after the release drops the paste, and a release at an editor without the
+  focus starts none, also when the focus comes back at once; a draft
+  replaced right after the release, or by a handler while the editor
+  changes between read-only and editable, keeps its text, caret and
+  selection; a key after the first key of a two-key shortcut is typed; a
+  left click right after the release keeps its caret and nothing is
+  pasted, also in a scrolled text, and a middle click right after it pastes
+  where it was clicked; a double click held past the press-and-hold time still extends its
+  selection when the pointer moves. The tests' offscreen platform has no
+  primary selection, so Qt's own read is not run there, and their mouse
+  cannot hold two buttons, so the chords that release the left button
+  before the middle one are not run; the tests fail without the fix because
+  the release finds the editor editable. That platform has no input method
+  either, so the step for a composed text has no test.
+
+  Known limit, not changed by this release: with an assistive technology
+  bridge active (AT-SPI), an assistive client can call Qt's own paste
+  action on a field's editor (the EditableText `PasteText` method). Qt then
+  reads the whole clipboard text itself, on the UI thread, before any QML
+  code runs (`qtbase` `src/gui/accessible/linux/atspiadaptor.cpp`). Qt does
+  not check first that the editor is editable, so this holds for a masked
+  field too; what Qt writes there clears the field (the masked contract).
+  The kit cannot close this from QML.
+
+  **Plugin change: a sync is enough.** No native rebuild is needed.
+
 ## 0.17.2 — 2026-12-03
 
 ### Changed
