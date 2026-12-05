@@ -35,7 +35,7 @@ edited in a plugin: change it here, then sync.
 | FoamyPopupCard | `FoamyPopupCard.qml` | Stock `qs.Ui.PopupCard` with the foamy surface (menus, tray) |
 | FoamyIpc | `FoamyIpc.qml`, `FoamyIpcResolver.js`, `FoamyIpcPreference.qml` | IpcHandler that also registers with the shell's IpcRegistry (omarchy-shell socket); `prefer/others/call`; keep a shared target |
 | FoamyPeerIpc | `FoamyPeerIpc.qml` | Call another plugin's IPC: in-process, bounded `omarchy-shell` fallback |
-| FoamyShared | `FoamyShared.qml` (singleton), `FoamyMember.qml`, `FoamyPrimarySelection.qml` | One leader per shell across per-monitor bar instances, open-popup demand, shared Wayland primary selection writer |
+| FoamyShared | `FoamyShared.qml` (singleton), `FoamyMember.qml`, `FoamyPrimarySelection.qml` | One leader per shell across per-monitor bar instances, open-popup demand, a shared `wl-copy` process for numeric selections |
 | FoamyHeader | `FoamyHeader.qml` | Icon, title, meta, trailing actions (at most three buttons; overflow into a ⋯ menu with Settings last), settings button |
 | FoamyHeroBand | `FoamyHeroBand.qml` | The tinted full-bleed header band: title row + hero slot, `centered` variant, compact settings form (its title optionally a FoamyTitleAction: `compactTitleAction`), own picture or scene; field mode (`field`, `fieldOrigin`, `fieldOpen`; not in the centred variant): a text field grows out of a header action across the title row, the band's height fixed |
 | FoamyMenu | `FoamyMenu.qml`, `FoamyMenuItem.qml` | In-card menu dropping from a button (the ⋯ menu): icons, separators, submenus, single-cursor keys, RTL |
@@ -67,25 +67,30 @@ Each file's header documents its API. Dependencies are in `kit/components.json`.
 
 **Paste bounds.** SafeTextField and SafeTextArea send keyboard, context-menu
 and middle-click paste through `clipboard.sh`, which reads up to 16 KiB
-within two seconds. Inline fields retain ordinary assistive focus, caret
+within two seconds. These text controls retain ordinary assistive focus, caret
 movement and text editing.
 
 On Qt 6.12.1, a Linux assistive client can also invoke `EditableText.PasteText`.
-Qt reads the clipboard on the shell thread before it calls the editor.
+Qt reads the clipboard on the owning process’s GUI thread. This is a
+process-wide property of the accessibility bridge, independent of the
+control’s advertised actions.
 Foamy’s helper limits apply to the gestures it handles. Hiding a Qt editor
 from the accessibility tree still lets its caret events identify that editor.
 [Qt’s paste handler](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/accessible/linux/atspiadaptor.cpp#L2679-L2688)
 
 FoamyNumberField exposes the accessible spin button’s Value and step actions.
 Pasting a number that exceeds the field’s length leaves the draft and selection
-available for correction. Selecting digits publishes the Wayland primary selection.
+available for correction. A shared `wl-copy --foreground --primary` process
+serves selected digits after the popup closes, until another owner takes over.
+The control accepts digits from keyboard layouts and direct assistive value
+changes. It has no text-input-method composition interface.
 
 ### Editing settings outside the shell
 
 Use `FoamyExternalEditor` for a form that must isolate text entry from the
 shell. The plugin opens a separate, accessible GTK window. Ordinary keyboard
-and assistive input go to that process. A plugin that still creates Qt text
-fields inside the shell retains the AT-SPI limitation described above.
+and assistive input for the form go to that process. The shell retains its
+own Qt accessibility bridge.
 
 Add the optional component with `./sync.sh <plugin> --add FoamyExternalEditor`.
 Give `scriptPath` the fixed absolute path to the plugin's form entry. The

@@ -77,9 +77,32 @@ def run(host):
     return ok
 
 
+def primary_selection(host):
+    plugin = synced_demo(["FoamyNumberField"])
+    fake = """#!/usr/bin/python3
+import signal
+import sys
+signal.signal(signal.SIGUSR1, lambda *args: print("alive", flush=True))
+print("offer " + sys.stdin.read(), flush=True)
+while True:
+    signal.pause()
+"""
+    try:
+        shell = (KIT_ROOT / "tests/qml/NumberPrimary.qml").read_text()
+        with harness.Run(host, shell, plugin, fakebin={"test-primary-writer": fake}) as run:
+            run.run(timeout=8)
+            detail = next((line for line in run.log.splitlines() if "FOAMY RESULT" in line), "no result")
+            ok = report(f"numeric primary selection {host}", run.ok, detail)
+            if not ok:
+                print("\n".join(run.failures() or run.log.splitlines()[-10:]))
+            return ok
+    finally:
+        shutil.rmtree(plugin.parent)
+
+
 def main():
     harness.install_signal_cleanup()
-    results = [run(host) for host in harness.available_hosts(what="features")]
+    results = [test(host) for host in harness.available_hosts(what="features") for test in (run, primary_selection)]
     return 0 if all(results) else 1
 
 

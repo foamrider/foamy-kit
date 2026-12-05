@@ -6,39 +6,68 @@ import Quickshell.Io
 Process {
   id: owner
   property string pending: ""
-  property bool serving: false
+  property string served: ""
+  property bool replacing: false
   command: ["/usr/bin/wl-copy", "--foreground", "--primary", "--type", "text/plain;charset=utf-8"]
 
-  function offer(selection: string) {
-    if (!selection.length || selection.length > 32767 || Qt.platform.pluginName !== "wayland")
+  readonly property Timer keyboardDelay: Timer {
+    interval: 100
+    onTriggered: owner.publish()
+  }
+
+  function offer(selection: string, keyboard: bool) {
+    if (selection.length > 32767)
       return
-    pending = selection
-    if (serving)
-      signal(9)
+    keyboardDelay.stop()
+    // A repeated selection already belongs to this live compositor owner.
+    // Its exit clears served, so the next explicit selection can reclaim it.
+    pending = !replacing && selection === served ? "" : selection
+    if (!pending)
+      return
+    if (keyboard)
+      keyboardDelay.restart()
     else
-      startPending()
+      publish()
   }
-  function startPending() {
-    if (running || !pending.length)
+
+  function publish() {
+    if (!pending || keyboardDelay.running || replacing)
       return
-    stdinEnabled = true
-    running = true
+    if (running) {
+      if (served) {
+        replacing = true
+        signal(9)
+      }
+    } else {
+      stdinEnabled = true
+      running = true
+    }
   }
+
   onStarted: {
-    // Send only the latest completed selection, through the owned pipe.
-    write(pending)
+    if (!pending) {
+      // The selection collapsed while the writer was starting.
+      replacing = true
+      signal(9)
+      return
+    }
+    served = pending
+    write(served)
     stdinEnabled = false
     pending = ""
-    serving = true
   }
   onRunningChanged: if (!running) {
-    if (!serving) {
-      pending = ""
+    if (!served && !replacing)
       console.warn("foamy-kit: could not start the primary selection writer")
+    served = ""
+    if (replacing) {
+      replacing = false
+      Qt.callLater(publish)
+    } else {
+      // An external owner took PRIMARY. A queued older keystroke must not reclaim it.
+      keyboardDelay.stop()
+      pending = ""
     }
-    serving = false
-    if (pending.length)
-      Qt.callLater(startPending)
   }
   onExited: function (code, status) {
     if (code !== 0 && status === 0)

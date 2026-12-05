@@ -3,6 +3,7 @@
 ## 0.19.1 — 2026-12-05
 
 - Numeric settings support inline typing, bounded paste and direct accessible spin-box values and actions.
+- `FoamyNumberField.field` now exposes `FoamyNumberInput`. It retains editing and selection methods. Consumers using TextArea-specific properties should use the spin value and actions. A shared `wl-copy` process serves numeric primary selections.
 
 ## 0.19.0 — 2026-12-05
 

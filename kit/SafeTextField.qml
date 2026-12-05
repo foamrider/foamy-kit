@@ -610,8 +610,8 @@ Flickable {
     radius: root.cornerRadius
   }
 
-  // TextArea checks clipboard formats only. TextField reads the entire clipboard
-  // even on dataChanged, so intercepting its paste shortcut is not sufficient.
+  // TextArea also checks formats on older Qt versions whose TextInput
+  // inspected the payload when clipboard contents changed.
   Controls.TextArea.flickable: Controls.TextArea {
     id: editor
     objectName: "safeEditor"

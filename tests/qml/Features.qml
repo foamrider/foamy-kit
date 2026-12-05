@@ -1118,7 +1118,7 @@ ShellRoot {
                     ev.keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier, -1)
                     eq(input.text, "27", "resetting an identical value clears redo")
                     input.validatePaste = null
-                    then()
+                    numberPasteModifiers(then)
                   }, "the old owner's paste stops")
                 })
               })
@@ -1126,6 +1126,29 @@ ShellRoot {
           })
         })
       })
+    })
+  }
+  function numberPasteModifiers(then) {
+    const input = pasteNumber.field
+    input.focusInput()
+    input.selectAll()
+    const highlight = findNamed(input, "foamyNumberSelection")
+    check(highlight.visible, "focused numeric selection is highlighted")
+    longField.focusInput()
+    check(!highlight.visible, "leaving the number field hides its selection highlight")
+    input.focusInput()
+    input.selectAll()
+    setClipboard("text:39", function () {
+      ev.keyClick(Qt.Key_V, Qt.ControlModifier, -1)
+      check(input.pasteRunning, "the numeric paste is pending before modifier keys")
+      for (const modifier of [Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta])
+        key(modifier)
+      wait.waitFor(function () {
+        return !input.pasteRunning
+      }, 5000, function () {
+        eq(input.text, "39", "pressing Ctrl or another modifier alone preserves a pending paste")
+        then()
+      }, "paste after modifier keys")
     })
   }
   // A refused paste is the field's newest news: it replaces the error the

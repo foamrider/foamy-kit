@@ -143,9 +143,9 @@ Item {
         replaceSelection("")
     }
   }
-  function publishSelection() {
-    if (selectedText.length)
-      FoamyShared.primarySelection.offer(selectedText)
+  function publishSelection(keyboard: bool) {
+    if (Qt.platform.pluginName === "wayland")
+      FoamyShared.primarySelection.offer(selectedText, keyboard)
   }
   function requestPaste(primary: bool) {
     if (enabled && visible && activeFocus && !clipboard.busy) {
@@ -207,7 +207,9 @@ Item {
   }
 
   Keys.onPressed: function (event) {
-    if (!event.matches(StandardKey.Paste))
+    // These keys settle the draft even when its displayed text stays equal.
+    // Edits, selection changes, focus loss and owner resets cancel at their source.
+    if ([Qt.Key_Escape, Qt.Key_Enter, Qt.Key_Return, Qt.Key_Up, Qt.Key_Down].includes(event.key))
       clipboard.cancel()
     event.accepted = false
     keyPressed(event)
@@ -224,7 +226,7 @@ Item {
       undoEdit(event.matches(StandardKey.Redo))
     else if (event.matches(StandardKey.SelectAll)) {
       selectAll()
-      publishSelection()
+      publishSelection(true)
     } else if (key === Qt.Key_Return || key === Qt.Key_Enter)
       accepted()
     else if (key === Qt.Key_Home || key === Qt.Key_End)
@@ -246,7 +248,7 @@ Item {
     else
       return
     if (shift && [Qt.Key_Home, Qt.Key_End, Qt.Key_Left, Qt.Key_Right].includes(key))
-      publishSelection()
+      publishSelection(true)
     event.accepted = true
   }
 
@@ -291,8 +293,9 @@ Item {
       readonly property real caretX: metrics.advanceWidth(input.text.slice(0, input.cursorPosition))
       Accessible.ignored: true
       Rectangle {
+        objectName: "foamyNumberSelection"
         z: -1
-        visible: input.selectionStart !== input.selectionEnd
+        visible: (input.activeFocus || editMenu.visible) && input.selectionStart !== input.selectionEnd
         x: metrics.advanceWidth(input.text.slice(0, input.selectionStart))
         width: metrics.advanceWidth(input.text.slice(0, input.selectionEnd)) - x
         height: parent.height
@@ -339,7 +342,7 @@ Item {
     onDoubleClicked: input.selectAll()
     onReleased: function (mouse) {
       if (mouse.button === Qt.LeftButton)
-        input.publishSelection()
+        input.publishSelection(false)
     }
     onClicked: function (mouse) {
       if (mouse.button === Qt.MiddleButton)
@@ -407,7 +410,7 @@ Item {
       text: FoamyI18n.t("Select all")
       onTriggered: {
         input.selectAll()
-        input.publishSelection()
+        input.publishSelection(false)
       }
     }
   }
