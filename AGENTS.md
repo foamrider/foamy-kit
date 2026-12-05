@@ -28,6 +28,18 @@ that repository. Change a kit file here and run `./sync.sh ../foamy-*`, then
 pull requests. Shared Foamy workflows are skills in `.agents/skills/`
 (`.claude/skills/` links to them).
 
+- Trace a reviewer’s finding on the cited revision to the component that owns
+  the operation. Preserve inline typing, assistive editing and live search
+  when fixing paste. Check the plugin’s paste gestures and Qt’s direct
+  assistive paste separately before claiming either is fixed.
+- Use an explicit state machine when the same event requires a different
+  action depending on what happened first. Give the operation one owner,
+  remove the flags its states replace, and test both event orders. Keep a
+  queue or a straight sequence of checks when it already expresses the rule.
+- Branch from `dev`, merge changes into `dev`, then promote `dev` to `main`.
+  Verify the promoted tree matches the tested tree. Submit the exact `main`
+  commit and check the registry before reporting publication.
+
 ## Plugins
 
 `check.sh` fails for a published plugin that this list leaves out. Keep one
