@@ -29,8 +29,10 @@ run python3 -I test_runtime.py
 run python3 -I test_features.py
 run python3 -I test_lifecycle.py
 run python3 -I test_collector.py
+run python3 -I test_external_editor.py
 run python3 -I test_ipc_cli.py
 run python3 -I test_compare.py
+run /usr/bin/python3 -I test_foamy_editor.py
 run python3 -I test_clipboard.py
 run python3 -I test_clipboard_reader.py
 run python3 -I test_harness.py

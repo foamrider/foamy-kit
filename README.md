@@ -57,6 +57,7 @@ edited in a plugin: change it here, then sync.
 | FoamyNumberField | `FoamyNumberField.qml`, `FoamyTextSettingField.qml` | Binding-safe numeric and text settings fields: draft, Enter/focus-out commit, Escape restore, step, validation, compact one-row form for short values |
 | FoamySettings | `FoamySettingsPage/Header/Section/Error/State.qml`, `FoamyToggle.qml` | Settings page skeleton (wheel scrolling, `ensureVisible`, section `info`, a centred `columnWidth` on a wide page), plain toggle rows, open/close state |
 | FoamyCursor | `FoamyCursor.qml`, `FoamyCursorSurface.qml` | Single keyboard/pointer cursor model and row surface |
+| FoamyExternalEditor | `FoamyExternalEditor.qml`, `foamy_editor.py` | Open an accessible GTK form in a separate process and receive its changes on Save. Opt in with `--add FoamyExternalEditor`. |
 | FoamyPrefs | `FoamyPrefs.js`, `FoamyPrefsQueue.qml`, `node-loader.cjs` | Schema (incl. array/object), queued saving (inline, else the CLI), an invalid stored array kept until a forced save (`storedProblems.<key>` says which), node loader for unit tests |
 | FoamyText | `FoamyText.js`, `node-loader.cjs` | `cap(text, lines, chars)` and `tooltip(text)`: text for a sink with no size bound of its own (the host bar tooltip), cut with a visible "…", never between a letter and its marks or inside an emoji sequence, a flag or a surrogate pair |
 | FoamySchedule | `FoamySchedule.js`, `FoamyScheduleDay.qml`, `node-loader.cjs` | A weekly on/off schedule (`scheduleMonday`…`scheduleSunday`, overnight ranges) with a snooze/resume override kept in a state file, and its settings row (switch, from/to fields, injectable label component, the reason of a refused paste under the row, `saveFailed()` or a FoamyPrefsQueue link, `queue`/`queueKey`, for a range that was not saved; the link matches a later refusal by the range the row sent, so the row saves the range as it emits it). Opt-in: `sync.sh <plugin> --add FoamySchedule` |
@@ -73,6 +74,30 @@ clipboard text itself, on the UI thread, before any QML code runs (`qtbase`
 `src/gui/accessible/linux/atspiadaptor.cpp`). Qt does not check first that
 the editor is editable, so this holds for a masked field too; what Qt writes
 there clears the field. The kit cannot close this from QML.
+
+### Editing settings outside the shell
+
+Use `FoamyExternalEditor` for a form that must isolate text entry from the
+shell. The plugin opens a separate, accessible GTK window. Ordinary keyboard
+and assistive input go to that process. A plugin that still creates Qt text
+fields inside the shell retains the AT-SPI limitation described above.
+
+Add the optional component with `./sync.sh <plugin> --add FoamyExternalEditor`.
+Give `scriptPath` the fixed absolute path to the plugin's form entry. The
+component runs it with the system Python in isolated mode. The entry imports
+the shipped `kit/foamy_editor.py` and defines its sections, fields and
+translations. GTK 4 and PyGObject ship with the supported Omarchy desktop.
+
+Call `open(section, values, language)` with public settings for that section.
+It returns false if a request is already open or cannot fit the protocol.
+The editor reads one JSON line and returns the changed values on Save.
+Cancel and an unchanged Save both complete with an empty object. Failed
+launches and invalid or oversized replies emit `failed()`. The protocol
+allows 4096 bytes in each direction, including the final newline. A plugin
+owns the current settings, field validation and persistence. Before applying
+`finished(changes)`, check the allowed keys, the field values, and whether
+the settings or account changed while the user was editing. Keep the
+component alive when the popup closes.
 
 ## Sync
 
