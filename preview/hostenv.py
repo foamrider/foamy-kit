@@ -30,9 +30,11 @@ Standard library only.
 
 import ctypes
 import os
+import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -49,12 +51,216 @@ except OSError:
 PR_SET_PDEATHSIG = 1
 
 
+def host_variable(name):
+    """The environment variable that points at host `name` (FOAMY_HOST_46)."""
+    return f"FOAMY_HOST_{name.replace('.', '')}"
+
+
+# Host shells. A host name is an Omarchy release whose shell the harness
+# knows how to simulate ("4.5", "4.6"); INSTALLED is the installed shell,
+# whatever release it is. The installed release comes from the package
+# manager's record of the `omarchy` package (pacman's local database), never
+# from /usr/share/omarchy/version, which the package leaves stale.
+# FOAMY_HOST_45 / FOAMY_HOST_46 point at a shell of that release (an
+# extracted package's usr/share/omarchy/shell). An override that is the
+# installed shell of another release (a symlink, a bind mount, a copy) is
+# ignored with a note, and one inside an extracted package whose .PKGINFO
+# names another release, or whose Bar.qml draws the other bar window shape,
+# is refused, so a run is never labelled with a release it does not run.
+#
+# Legacy: plugin tests written for 4.5 call Run("4.5") literally. Until they
+# move to available_hosts() or INSTALLED, a non-strict "4.5" with no 4.5
+# shell runs on the installed shell under its own name (run.host_name,
+# FOAMY_HOST), with a note on stderr. Remove the alias once no plugin passes
+# "4.5" literally. Strict callers (render.py --host 4.5) get 4.5 or an error.
+# 4.0 support ended with kit 0.9.0: asking for it fails with a clear message;
+# FOAMY_HOST_40 is ignored.
+INSTALLED = "installed"
+KNOWN_HOSTS = ("4.5", "4.6")
+TEST_ROOT = "test-root"
+LEGACY_HOST = "4.5"
+RETIRED_HOSTS = {
+    "4.0": "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 dropped it; FOAMY_HOST_40 is ignored); "
+    "drop the 4.0 case"
+}
+# How each release's bar window is shaped: 4.5 maps one window over the
+# whole screen and paints the strip inside it; 4.6 maps a window the size of
+# the strip on its edge. ScreenSim builds the matching window
+# (FOAMY_BAR_WINDOW).
+BAR_WINDOW = {"4.5": "screen", "4.6": "strip"}
+# The root the installed system lives under (pacman's --root); tests point it
+# at a fake root.
+PACKAGE_ROOT = Path(os.environ.get("FOAMY_PACKAGE_ROOT") or "/")
+INSTALLED_SHELL = PACKAGE_ROOT / "usr/share/omarchy/shell"
+# Files whose bytes tell two shell trees apart (the bar and popup geometry).
+_FINGERPRINT = ("Ui/KeyboardPanel.qml", "Ui/PopupCard.qml", "plugins/bar/Bar.qml")
+_NOTED = set()
+
+
+def _note(text):
+    if text not in _NOTED:
+        _NOTED.add(text)
+        print(f"harness: {text}", file=sys.stderr, flush=True)
+
+
+def release_of(version):
+    """'4.6.0-1' -> '4.6'; None for a version that is not major.minor[...]."""
+    match = re.fullmatch(r"(?:[0-9]+:)?([0-9]+)\.([0-9]+)(?:[.\w+~-]*)", version or "")
+    return f"{match.group(1)}.{match.group(2)}" if match else None
+
+
+def _package_fields(text):
+    """pacman `desc` fields: {"NAME": ["omarchy"], "VERSION": ["4.6.0-1"], …}."""
+    fields, key = {}, None
+    for line in text.splitlines():
+        if line.startswith("%") and line.endswith("%") and len(line) > 2:
+            key = line[1:-1]
+            fields[key] = []
+        elif line and key:
+            fields[key].append(line)
+        elif not line:
+            key = None
+    return fields
+
+
+def installed_package():
+    """(version, problem): the installed `omarchy` package's version from
+    pacman's local database under PACKAGE_ROOT, or why it can't be told."""
+    db = PACKAGE_ROOT / "var/lib/pacman/local"
+    found = []
+    try:
+        entries = sorted(db.glob("omarchy-*/desc"))
+    except OSError as error:
+        return None, f"cannot read the package database {db}: {error}"
+    for desc in entries:
+        try:
+            fields = _package_fields(desc.read_text(encoding="utf-8", errors="replace"))
+        except OSError as error:
+            return None, f"cannot read {desc}: {error}"
+        if fields.get("NAME") == ["omarchy"] and len(fields.get("VERSION", [])) == 1:
+            found.append(fields["VERSION"][0])
+    if not found:
+        return None, f"no installed omarchy package in {db}; set {host_variable('4.6')} or {host_variable('4.5')}"
+    if len(found) > 1:
+        return None, f"several omarchy packages in {db}: {', '.join(found)}"
+    return found[0], None
+
+
+def installed_host():
+    """(release, problem): the installed shell's release, e.g. "4.6"."""
+    version, problem = installed_package()
+    if problem:
+        return None, problem
+    release = release_of(version)
+    if release not in KNOWN_HOSTS:
+        return (
+            None,
+            f"the installed shell is Omarchy {version}, which the harness does not know (known: {', '.join(KNOWN_HOSTS)})",
+        )
+    if not (INSTALLED_SHELL / "Commons").is_dir() or not (INSTALLED_SHELL / "Ui").is_dir():
+        return None, f"the omarchy {version} package is installed but {INSTALLED_SHELL} has no shell"
+    shape = _bar_window_of(INSTALLED_SHELL)
+    if shape is not None and shape != BAR_WINDOW[release]:
+        return None, f"the omarchy package says {version}, but {INSTALLED_SHELL} draws a {shape} bar window"
+    return release, None
+
+
+def _same_directory(a, b):
+    try:
+        return a.samefile(b)
+    except OSError:
+        return False
+
+
+def _copied_geometry(a, b):
+    """Compare the files used to recognize legacy unlabelled copies of the installed tree."""
+    try:
+        return all((a / name).read_bytes() == (b / name).read_bytes() for name in _FINGERPRINT)
+    except OSError:
+        return False
+
+
+def _packaged_release(shell):
+    """(Release, problem) from the extracted omarchy package, when its metadata exists."""
+    path = Path(shell).resolve()
+    if path.parts[-4:] != ("usr", "share", "omarchy", "shell"):
+        return None, None
+    info = path.parents[3] / ".PKGINFO"
+    try:
+        text = info.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f"cannot read {info}: {error}"
+    names = re.findall(r"^pkgname = (.+)$", text, re.M)
+    versions = re.findall(r"^pkgver = (.+)$", text, re.M)
+    if names != ["omarchy"] or len(versions) != 1:
+        return None, f"{info} does not identify one omarchy package version"
+    return release_of(versions[0]) or versions[0], None
+
+
+# How a shell's own Bar.qml sizes its bar window: 4.6 sizes the surface to
+# the strip (surfaceThickness), 4.5 to the screen. A tree with neither line
+# says nothing, and its variable is trusted.
+_BAR_WINDOW_MARKERS = {
+    "strip": "property int surfaceThickness",
+    "screen": "implicitHeight: root.vertical ? 0 : (screen ? screen.height : thickness)",
+}
+
+
+def _bar_window_of(shell):
+    """The bar window shape `shell`'s Bar.qml draws: "strip", "screen" or None."""
+    try:
+        text = (Path(shell) / "plugins/bar/Bar.qml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    shapes = [shape for shape, marker in _BAR_WINDOW_MARKERS.items() if marker in text]
+    return shapes[0] if len(shapes) == 1 else None
+
+
+def _fixture_host(path, name=None):
+    """Resolve an extracted shell. Only a named override may supply a missing release."""
+    path = Path(path).absolute()
+    source = f"{host_variable(name)}={path}" if name else str(path)
+    if not (path / "Commons").is_dir() or not (path / "Ui").is_dir():
+        return None, None, f"host {name or TEST_ROOT} not found at {path}"
+    packaged, problem = _packaged_release(path)
+    if problem:
+        return None, None, problem
+    installed_tree = _same_directory(path, INSTALLED_SHELL) or (
+        not packaged and _copied_geometry(path, INSTALLED_SHELL)
+    )
+    if installed_tree:
+        installed, problem = installed_host()
+        if problem:
+            return None, None, problem
+        if packaged and packaged != installed:
+            return None, None, f"{source}: .PKGINFO says {packaged}, but the installed package is {installed}"
+        if name and name != installed:
+            _note(f"{source} is the installed shell, which is Omarchy {installed}; ignored")
+            return None, None, None
+        return installed, path, None
+    if name and packaged and packaged != name:
+        return None, None, f"{source} is Omarchy {packaged} (its .PKGINFO), not {name}"
+    shape = _bar_window_of(path)
+    release = packaged or name or next((r for r in KNOWN_HOSTS if BAR_WINDOW[r] == shape), None)
+    if release not in KNOWN_HOSTS:
+        return None, None, f"cannot identify a supported Omarchy release at {path} (package: {packaged})"
+    if shape and shape != BAR_WINDOW[release]:
+        return None, None, f"{source} draws a {shape} bar window, which Omarchy {release} does not"
+    return release, path, None
+
+
 def test_shell():
     """Selector and shell directory for tests that run once on one configured host."""
     if root_path := os.environ.get("OMARCHY_TEST_ROOT"):
         return "test-root", Path(root_path).absolute() / "shell"
     for selector, key in (("4.5", "FOAMY_HOST_45"), ("4.6", "FOAMY_HOST_46"), ("test-root", "OMARCHY_SHELL_PATH")):
         if shell := os.environ.get(key):
+            # A legacy release alias can point back at a newer installed shell.
+            # Leave the next explicit fixture eligible when that alias is ignored.
+            if selector in KNOWN_HOSTS and _fixture_host(shell, selector) == (None, None, None):
+                continue
             return selector, Path(shell).absolute()
     return "installed", Path(os.environ.get("FOAMY_PACKAGE_ROOT") or "/") / "usr/share/omarchy/shell"
 

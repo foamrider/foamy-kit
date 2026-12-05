@@ -473,8 +473,8 @@ def render_host_paths(base, installed, override, env):
     (archived / "preview/Preview.qml").touch()
     with (
         patch.dict(os.environ, env, clear=True),
-        patch.object(harness, "PACKAGE_ROOT", base / "root46"),
-        patch.object(harness, "INSTALLED_SHELL", installed),
+        patch.object(harness.hostenv, "PACKAGE_ROOT", base / "root46"),
+        patch.object(harness.hostenv, "INSTALLED_SHELL", installed),
         patch.object(render, "render", capture),
         patch.object(render, "dev_copy", return_value=archived),
         patch.object(sys, "argv", ["render.py", str(base), "--host", "installed", "--out", str(base / "out")]),
@@ -646,6 +646,7 @@ def host_selection_tests():
 
         for settings, chosen in (
             ({"FOAMY_HOST_46": str(other46)}, other46),
+            ({"FOAMY_HOST_45": str(installed), "FOAMY_HOST_46": str(other46)}, other46),
             ({"FOAMY_HOST_46": str(other46), "FOAMY_HOST_45": str(old)}, old),
             ({"OMARCHY_TEST_ROOT": str(installed.parent), "FOAMY_HOST_46": str(other46)}, installed),
             ({"OMARCHY_TEST_ROOT": str(other46.parent), "FOAMY_HOST_45": str(old)}, other46),
