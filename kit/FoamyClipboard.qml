@@ -3,10 +3,9 @@ import Quickshell.Io
 
 // Reads the clipboard's text for a paste without letting Qt read it, for a
 // plugin that draws its own text input (SafeTextField does this inside).
-// Qt's own paste, and an editable TextInput or TextField even on every
-// clipboard change, read the whole offer on the UI thread with no byte cap
-// and no total deadline: a clipboard owner that keeps sending can fill the
-// shell's memory or hold its UI. clipboard.sh reads it in its own process
+// Native Qt paste can read the full text offer on the GUI thread. Before
+// qtdeclarative ef692a52e3, some Qt versions also did this on clipboard
+// changes when checking paste availability. clipboard.sh reads it in its own process
 // instead: at most 16 KiB of text without NUL, line breaks as spaces (or
 // kept as "\n" with `multiline: true`, for a multi-line editor), killed
 // with its producer at 2 s.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.1 — 2026-12-05
+
+- Numeric settings support inline typing, bounded paste and direct accessible spin-box values and actions.
+- `FoamyNumberField.field` now exposes `FoamyNumberInput`. It retains editing and selection methods. Consumers using TextArea-specific properties should use the spin value and actions. A shared `wl-copy` process serves numeric primary selections.
+
 ## 0.19.0 — 2026-12-05
 
 - Add an optional GTK settings editor for plugins that need text input outside the desktop shell. The plugin receives changed values on Save and keeps ownership of validation and persistence.

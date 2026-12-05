@@ -103,8 +103,6 @@ kit/FoamyMenuItem.qml: block-scope-var-declaration: var declaration in block sco
 kit/FoamyMotion.qml: import: Type FoamyMotion not declared as singleton in qmldir but using pragma Singleton
 kit/FoamyNumberField.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < s.length; i++) {
 kit/FoamyNumberField.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var code = s.charCodeAt(i)
-kit/FoamyNumberField.qml: id-shadows-member: Id for object SafeTextField shadows property "field". Rename one or the other. | field.text = format(value)
-kit/FoamyNumberField.qml: id-shadows-member: Note: Id defined here | id: field
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < keys.length; i++) {
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < lines.length; i++) {
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*(#.*)?$/.exec(lines[i])
