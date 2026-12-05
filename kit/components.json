@@ -31,6 +31,7 @@
   "FoamyWheelScroll": {"files": ["FoamyWheelScroll.qml"], "deps": ["FoamyStyle", "FoamyMotion", "FoamyClickAway"]},
   "FoamyClickAway": {"files": ["FoamyClickAway.qml"], "deps": []},
   "FoamyCursor": {"files": ["FoamyCursor.qml", "FoamyCursorSurface.qml"], "deps": ["FoamyStyle"]},
+  "FoamyExternalEditor": {"files": ["FoamyExternalEditor.qml", "foamy_editor.py"], "deps": ["FoamyBoundedCollector"], "optIn": true},
   "FoamyPrefs": {"files": ["FoamyPrefs.js", "FoamyPrefsQueue.qml", "node-loader.cjs"], "deps": []},
   "FoamyText": {"files": ["FoamyText.js", "node-loader.cjs"], "deps": []},
   "FoamySchedule": {"files": ["FoamySchedule.js", "FoamyScheduleDay.qml", "node-loader.cjs"], "deps": ["SafeTextField", "FoamyStyle", "FoamyPalette", "FoamyI18n"], "optIn": true},

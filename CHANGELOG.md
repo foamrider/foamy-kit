@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0 — 2026-12-05
+
+- Add an optional GTK settings editor for plugins that need text input outside the desktop shell. The plugin receives changed values on Save and keeps ownership of validation and persistence.
+
 ## 0.18.1 — 2026-12-05
 
 - Busy buttons and spinning toolbar actions show the shared refresh glyph and restore their action icon when work finishes. Use `FoamyBusyIcon` for standalone indicators.
