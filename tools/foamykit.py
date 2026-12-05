@@ -42,6 +42,11 @@ STAMP_RE = re.compile(r"^(//|#) foamy-kit (\S+) ([0-9a-f]{64}) ")
 LOCK_NAME = "foamy-kit.lock"
 CHECK_NAME = "tests/kit-check.sh"
 REVIEW_NAME = "REVIEW.md"
+# English texts kit components hand a plugin to translate (paste errors,
+# FoamyNative.UNAVAILABLE_TEXT, settings save errors), each with the
+# component that hands it out: [{component, text, source}]. check.sh
+# requires each text of a component the plugin carries in every catalog.
+I18N_TEXTS = "i18n-texts.json"
 # The tooling every plugin carries (README "Tooling"): the one validation
 # command, its engine, the pinned tool versions and the shared linter and
 # formatter configuration. {path in the plugin: source in foamy-kit}. The
@@ -70,6 +75,10 @@ AGENTS_BLOCK = f"""{AGENTS_BEGIN}
 Follow [REVIEW.md](REVIEW.md) when reviewing or preparing a change. It is the
 shared Foamy review standard, synced from foamy-kit. The rest of this file
 adds repository-specific rules.
+
+Before you add or change a test, read its section 6, "Test the behavior": a
+test must fail when something a user or another component relies on breaks,
+and you must have seen it fail.
 {AGENTS_END}
 """
 AGENTS_PLACEHOLDER = b"@AGENTS_BLOCK@"
@@ -303,6 +312,9 @@ def planned_files(selected, components, version):
         files[rel] = stamped(rel, (KIT_ROOT / source).read_bytes(), version)
     # Hash the guide whole, like license notices, so it stays valid Markdown.
     files[REVIEW_NAME] = (KIT_ROOT / REVIEW_NAME).read_bytes()
+    # The texts kit components hand a plugin to translate, whole too (JSON
+    # has no comment line for a stamp): a plugin's tests read it.
+    files[f"kit/{I18N_TEXTS}"] = (KIT_DIR / I18N_TEXTS).read_bytes()
     return files
 
 
@@ -310,7 +322,7 @@ def lock_bytes(version, selected, files):
     lines = [
         "# foamy-kit.lock: written by foamy-kit sync.sh; do not edit.",
         "# Hashes are of each file's body (the file without its stamp line);",
-        "# notices and REVIEW.md are hashed whole. tests/kit-check.sh verifies them.",
+        "# notices, REVIEW.md and kit/i18n-texts.json are hashed whole. tests/kit-check.sh verifies them.",
         f"version {version}",
         f"source {kit_revision()}",
         "components " + ",".join(selected),
@@ -670,6 +682,8 @@ RULES = {
     "radius-x2": "use FoamyStyle.radius",
     "hex-colour": "use Commons.Color or FoamyPalette (theme colours), not a hex literal",
     "unguarded-loop": "infinite animations need `running: … && !FoamyMotion.reduceMotion`",
+    "unguarded-effect": "MultiEffect and ShaderEffect draw nothing under the software renderer; gate with `GraphicsInfo.api !== GraphicsInfo.Software`",
+    "unguarded-text-key": "onTextKey must take `(text, modifiers)` and guard shortcuts with `cursor.plain(modifiers)`",
     "raw-ipc": "use FoamyIpc (registers with IpcRegistry for the omarchy-shell socket fast path)",
     "opt-out-reason": "a foamy-lint opt-out needs a reason: // foamy-lint: allow <rule> — <why>",
     "empty-glyph": 'a glyph\'s text is empty (an icon character was lost); write it as an escape like "\\u{f0e7}"',
@@ -692,6 +706,12 @@ SANS_RE = re.compile(r"""["']sans-serif["']""")
 RADIUS_RE = re.compile(r"Style\.cornerRadius\s*\*\s*2(?![\d.])")
 IPC_RE = re.compile(r"(?<![\w.])(IpcHandler|ShellIpc)\s*\{")
 LOOP_RE = re.compile(r"\bloops\s*:\s*(Animation\.Infinite|-1)\b")
+EFFECT_RE = re.compile(r"\b(MultiEffect|ShaderEffect)\s*\{")
+LAYER_EFFECT_RE = re.compile(r"\blayer\.effect\s*:\s*(MultiEffect|ShaderEffect)\s*\{")
+LAYER_ENABLED_TRUE_RE = re.compile(r"\blayer\.enabled\s*:\s*true\b")
+LAYER_ENABLED_OR_SW_RE = re.compile(r"\blayer\.enabled\s*:[^\n;]*\|\|[^\n;]*GraphicsInfo\.Software\b")
+TEXT_KEY_RE = re.compile(r"\bonTextKey\s*:")
+TEXT_KEY_PARAMS_RE = re.compile(r"(?:function\s*)?\(\s*[A-Za-z_$][\w$]*\s*,\s*[A-Za-z_$][\w$]*\s*\)")
 GLYPH_OPEN_RE = re.compile(r"\b\w*Glyph\s*\{")
 EMPTY_TEXT_RE = re.compile(r"(?<![\w.])text\s*:\s*(\"\"|'')")
 PUA_RE = re.compile("[\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
@@ -743,55 +763,61 @@ def split_line(line, state):
     return "".join(code), "".join(blank), comment
 
 
+def line_rules(is_qml, rows, index):
+    """Rule names triggered on rows[index]."""
+    code, blank, _ = rows[index]
+    checks = [
+        rule
+        for qml_only, pattern, on_code, rule in (
+            (True, COLOR_RE, False, "unqualified-color"),
+            (True, DURATION_RE, False, "bare-duration"),
+            (False, SANS_RE, True, "sans-serif"),
+            (False, RADIUS_RE, False, "radius-x2"),
+            (False, HEX_RE, True, "hex-colour"),
+            (True, IPC_RE, False, "raw-ipc"),
+            (False, PUA_RE, True, "pua-literal"),
+        )
+        if (is_qml or not qml_only) and pattern.search(code if on_code else blank)
+    ]
+    if LOOP_RE.search(blank) and not loop_guarded(rows, index):
+        checks.append("unguarded-loop")
+    if is_qml and EFFECT_RE.search(blank) and not effect_guarded(rows, index):
+        checks.append("unguarded-effect")
+    if is_qml and TEXT_KEY_RE.search(blank) and not text_key_guarded(rows, index):
+        checks.append("unguarded-text-key")
+    if any(glyph_text_empty(rows, index, m.end() - 1) for m in GLYPH_OPEN_RE.finditer(blank)):
+        checks.append("empty-glyph")
+    return checks
+
+
+def lint_allowed(rows, index, rule):
+    for j in (index, index - 1):
+        if j < 0:
+            continue
+        code, _, comment = rows[j]
+        if j == index - 1 and code.strip():
+            continue
+        match = OPT_OUT_RE.search(comment)
+        if match and rule in match.group(1).split(","):
+            return True
+    return False
+
+
 def lint_text(name, text):
     """List of (line number, rule, excerpt)."""
     base = os.path.basename(name)
     is_qml = name.endswith(".qml")
+    lines = text.splitlines()
     state = {"block": False}
-    rows = [split_line(line, state) for line in text.splitlines()]
+    rows = [split_line(line, state) for line in lines]
     findings = []
-
-    def allowed(index, rule):
-        for j in (index, index - 1):
-            if j < 0:
-                continue
-            code, _, comment = rows[j]
-            if j == index - 1 and code.strip():
-                continue
-            match = OPT_OUT_RE.search(comment)
-            if match and rule in match.group(1).split(","):
-                return True
-        return False
-
-    for index, (code, blank, comment) in enumerate(rows):
+    for index, (_, _, comment) in enumerate(rows):
         match = OPT_OUT_RE.search(comment)
         if match and not match.group(2):
-            findings.append((index + 1, "opt-out-reason", text.splitlines()[index].strip()))
-        checks = []
-        if is_qml and COLOR_RE.search(blank):
-            checks.append("unqualified-color")
-        if is_qml and DURATION_RE.search(blank):
-            checks.append("bare-duration")
-        if SANS_RE.search(code):
-            checks.append("sans-serif")
-        if RADIUS_RE.search(blank):
-            checks.append("radius-x2")
-        if HEX_RE.search(code):
-            checks.append("hex-colour")
-        if is_qml and IPC_RE.search(blank):
-            checks.append("raw-ipc")
-        if LOOP_RE.search(blank) and not loop_guarded(rows, index):
-            checks.append("unguarded-loop")
-        if PUA_RE.search(code):
-            checks.append("pua-literal")
-        for match in GLYPH_OPEN_RE.finditer(blank):
-            if glyph_text_empty(rows, index, match.end() - 1):
-                checks.append("empty-glyph")
-                break
-        for rule in checks:
-            if base in EXEMPT.get(rule, ()) or allowed(index, rule):
-                continue
-            findings.append((index + 1, rule, text.splitlines()[index].strip()))
+            findings.append((index + 1, "opt-out-reason", lines[index].strip()))
+        for rule in line_rules(is_qml, rows, index):
+            if base not in EXEMPT.get(rule, ()) and not lint_allowed(rows, index, rule):
+                findings.append((index + 1, rule, lines[index].strip()))
     return findings
 
 
@@ -831,6 +857,94 @@ def loop_guarded(rows, index):
                 if depth == 0:
                     return False
     return False
+
+
+def enclosing_block_shallow(rows, index, column):
+    """Top-level text inside the `{ … }` block enclosing rows[index][column]
+    (nested `{ … }` replaced with NUL so inner items don't mask outer properties)."""
+    depth, open_line, open_col = 0, None, None
+    for j in range(index, -1, -1):
+        text = rows[j][1] if j != index else rows[j][1][:column]
+        for pos in range(len(text) - 1, -1, -1):
+            ch = text[pos]
+            if ch == "}":
+                depth += 1
+            elif ch == "{":
+                if depth == 0:
+                    open_line, open_col = j, pos
+                    break
+                depth -= 1
+        if open_line is not None:
+            break
+    if open_line is None:
+        return None
+    depth, buffer = 0, []
+    for j in range(open_line, len(rows)):
+        text = rows[j][1][open_col:] if j == open_line else rows[j][1]
+        for ch in text:
+            if ch == "{":
+                depth += 1
+                if depth > 1:
+                    buffer.append("\0")
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return "".join(buffer)
+                continue
+            if depth == 1:
+                buffer.append(ch)
+        buffer.append("\n")
+    return "".join(buffer)
+
+
+def effect_guarded(rows, index):
+    """Whether the MultiEffect/ShaderEffect at rows[index] is gated against
+    GraphicsInfo.Software (file checks GraphicsInfo.Software, and an enclosing
+    layer.effect host does not enable its layer unconditionally or via `||`)."""
+    if not any("GraphicsInfo.Software" in blank for _, blank, _ in rows):
+        return False
+    match = LAYER_EFFECT_RE.search(rows[index][1])
+    if match:
+        shallow = enclosing_block_shallow(rows, index, match.start())
+        if shallow is None:
+            return False
+        if LAYER_ENABLED_TRUE_RE.search(shallow) or LAYER_ENABLED_OR_SW_RE.search(shallow):
+            return False
+    return True
+
+
+def text_key_guarded(rows, index):
+    """Whether the `onTextKey:` handler at rows[index] takes `(text, modifiers)`
+    and checks `.plain(`."""
+    match = TEXT_KEY_RE.search(rows[index][1])
+    if not match:
+        return True
+    depth, seen_brace, chunks = 0, False, []
+    for j in range(index, len(rows)):
+        code = rows[j][0][match.end() :] if j == index else rows[j][0]
+        blank = rows[j][1][match.end() :] if j == index else rows[j][1]
+        for k, ch in enumerate(blank):
+            chunks.append(code[k])
+            if ch == "{":
+                depth += 1
+                seen_brace = True
+            elif ch == "}":
+                if seen_brace:
+                    depth -= 1
+                    if depth == 0:
+                        body = "".join(chunks)
+                        return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+                else:
+                    body = "".join(chunks[:-1])
+                    return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+        chunks.append("\n")
+        if not seen_brace and code.strip():
+            body = "".join(chunks)
+            if "{" not in blank and not code.rstrip().endswith(("=>", ")")):
+                return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
+    body = "".join(chunks)
+    return bool(TEXT_KEY_PARAMS_RE.search(body)) and ".plain(" in body
 
 
 def glyph_text_empty(rows, line, column):
@@ -928,13 +1042,52 @@ def checked_plugin_map():
         return None, 1
 
 
+def catalog_problems(plugin, components):
+    """The texts of kit/i18n-texts.json whose component is in `components`
+    (the plugin's lock) and that one of the plugin's catalogs (i18n/*.json)
+    lacks: no entry, an empty one, or a plural entry without a non-empty
+    "other" form. A plugin without catalogs shows the English text, so it
+    needs none."""
+    try:
+        listed = json.loads((KIT_DIR / I18N_TEXTS).read_text(encoding="utf-8"))
+        texts = [(entry["component"], entry["text"]) for entry in listed if entry["component"] in components]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return [f"foamy-kit's kit/{I18N_TEXTS} is unusable: {error!r}"]
+    problems = []
+    for catalog in sorted((plugin / "i18n").glob("*.json")):
+        try:
+            entries = json.loads(catalog.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            problems.append(f"i18n/{catalog.name} is not a readable JSON catalog: {error}")
+            continue
+        if not isinstance(entries, dict):
+            problems.append(f"i18n/{catalog.name} is not a JSON object")
+            continue
+        for component, text in texts:
+            value = entries.get(text)
+            # FoamyI18n.t() shows a plural entry's "other" form, and the
+            # English text when that form is missing or empty.
+            plural = isinstance(value, dict)
+            shown = value.get("other") if plural else value
+            if not (isinstance(shown, str) and shown):
+                note = ' (a plural entry needs a non-empty "other")' if plural else ""
+                problems.append(
+                    f'i18n/{catalog.name} lacks "{text}"{note}, which {component} hands the plugin to translate '
+                    f"(kit/{I18N_TEXTS})"
+                )
+    return problems
+
+
 def kit_problems(plugin, lock, lock_broken, allow_unsynced, mapped):
     """check.sh's kit problems for one plugin: integrity (skipped for a
-    plugin without a lock under --allow-unsynced) and, when `mapped` is the
-    plugin list, whether a published plugin is on it."""
+    plugin without a lock under --allow-unsynced), the kit texts its
+    catalogs must hold and, when `mapped` is the plugin list, whether a
+    published plugin is on it."""
     problems = []
     if lock is not None or lock_broken or not allow_unsynced:
         problems += verify_plugin(plugin)
+    if lock is not None:
+        problems += catalog_problems(plugin, lock["components"])
     if mapped is not None:
         problems += plugin_map_problems(plugin, mapped)
     return problems

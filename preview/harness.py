@@ -51,7 +51,9 @@ Run.system_bus_address), and an explicit "unix:path=…" address uses that bus.
 
 Processes: qs (and the private bus) run in their own process group with a
 parent-death signal, so they die with the Python process even when it is
-killed; stop() kills the whole group, and every live run is stopped at exit.
+killed; stop() kills the whole group and what is left of qs's session (a
+helper that a plugin runs under coreutils timeout leads a group of its own),
+and every live run is stopped at exit.
 Use a Run as a context manager (or call cleanup()) to remove its temp dir.
 
 Temp dirs: each run owns one directory, `<prefix><pid>-<random>` (mode 0700,
@@ -68,6 +70,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -80,7 +83,6 @@ def _load_hostenv():
     """The kit's preview/hostenv.py, by path: a plugin's own tests/hostenv.py
     imported earlier must not stand in for it."""
     import importlib.util
-    import sys
 
     spec = importlib.util.spec_from_file_location("foamy_kit_hostenv", PREVIEW / "hostenv.py")
     module = importlib.util.module_from_spec(spec)
@@ -90,22 +92,9 @@ def _load_hostenv():
 
 
 hostenv = _load_hostenv()
-# Host shells: Omarchy 4.5 only, the installed one (FOAMY_HOST_45 overrides).
-# 4.0 support ended with kit 0.9.0: asking for it fails with a clear message,
-# and available_hosts() prints a SKIP line for it, so a plugin test that still
-# lists 4.0 keeps running its 4.5 cases. FOAMY_HOST_40 is ignored.
-KNOWN_HOSTS = ("4.5",)
-RETIRED_HOSTS = {
-    "4.0": "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 tests 4.5 only; FOAMY_HOST_40 is ignored); "
-    "drop the 4.0 case"
-}
-HOSTS = {"4.5": Path(os.environ.get("FOAMY_HOST_45") or "/usr/share/omarchy/shell")}
 SCREEN = (1920, 1080)
-# sun_path is 108 bytes with its NUL; a longer socket path can't be bound.
-SOCKET_PATH_MAX = 107
-# Where qs binds its IPC socket under XDG_RUNTIME_DIR. Instance ids are 11
-# characters on Quickshell 0.3; 16 leaves room.
-QS_IPC_SOCKET = "quickshell/by-id/" + "x" * 16 + "/ipc.sock"
+SOCKET_PATH_MAX = hostenv.SOCKET_PATH_MAX
+QS_IPC_SOCKET = hostenv.QS_IPC_SOCKET
 SOCKET_PREFIX = "foamy-kit-s-"
 FAILURE_MARKERS = (
     "ReferenceError",
@@ -178,68 +167,117 @@ exit 127
 """
 
 
-def _socket_problem(runtime):
-    """Why qs's IPC socket under `runtime` can't be bound, or None."""
-    socket = Path(runtime) / QS_IPC_SOCKET
-    length = len(os.fsencode(str(socket)))
-    if length <= SOCKET_PATH_MAX:
-        return None
-    return (
-        f"harness: qs's IPC socket under {runtime} would be about {length} bytes, past the unix limit of "
-        f"{SOCKET_PATH_MAX}; use a shorter XDG_RUNTIME_DIR"
-    )
+_socket_problem = hostenv.socket_problem
 
 
 def _socket_dir():
-    """A new 0700 directory for a run's sockets whose paths fit
-    SOCKET_PATH_MAX: in the temp dir when that is short enough, else /tmp."""
-    prefix = f"{SOCKET_PREFIX}{os.getpid()}-"
-    for parent in dict.fromkeys((tempfile.gettempdir(), "/tmp")):
-        # mkdtemp adds 8 characters.
-        if _socket_problem(Path(parent) / (prefix + "x" * 8) / "runtime") is None:
-            return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
-    raise SystemExit(_socket_problem(Path("/tmp") / (prefix + "x" * 8) / "runtime"))
+    return hostenv.socket_dir(SOCKET_PREFIX)
 
 
-def host_variable(name):
-    """The environment variable that points at host `name` (FOAMY_HOST_45)."""
-    return f"FOAMY_HOST_{name.replace('.', '')}"
+# The harness and helpers that start their own shell resolve fixtures identically.
+INSTALLED = hostenv.INSTALLED
+KNOWN_HOSTS = hostenv.KNOWN_HOSTS
+BAR_WINDOW = hostenv.BAR_WINDOW
+RETIRED_HOSTS = hostenv.RETIRED_HOSTS
+TEST_ROOT = hostenv.TEST_ROOT
+host_variable = hostenv.host_variable
+installed_host = hostenv.installed_host
 
 
-def host_problem(name):
-    """Why host `name` can't be used, or None when it can."""
+def test_host():
+    """Selector for a plugin test using one tree, in hostenv.root() priority order."""
+    return hostenv.test_shell()[0]
+
+
+def resolve_host(name, strict=False):
+    """(release, shell path, problem) for a host selector: INSTALLED, a known
+    release, or (not strict) the legacy "4.5" alias described above."""
+    if name == TEST_ROOT:
+        return hostenv._fixture_host(hostenv.test_shell()[1])
     if name in RETIRED_HOSTS:
-        return RETIRED_HOSTS[name]
+        return None, None, RETIRED_HOSTS[name]
+    if name == INSTALLED:
+        installed, problem = installed_host()
+        return (installed, hostenv.INSTALLED_SHELL, None) if installed else (None, None, problem)
     if name not in KNOWN_HOSTS:
-        return f"unknown host {name!r}; use one of {', '.join(KNOWN_HOSTS)}"
-    path = HOSTS[name]
-    if not (path / "Commons").is_dir() or not (path / "Ui").is_dir():
-        return f"host {name} not found at {path} (set {host_variable(name)})"
-    return None
+        return None, None, f"unknown host {name!r}; use {INSTALLED!r} or one of {', '.join(KNOWN_HOSTS)}"
+    if value := os.environ.get(host_variable(name)):
+        release, path, problem = hostenv._fixture_host(value, name)
+        if path or problem:
+            return release, path, problem
+    if test_host() == TEST_ROOT:
+        release, path, _ = resolve_host(TEST_ROOT)
+        if release == name:
+            return release, path, None
+    installed, problem = installed_host()
+    if installed == name:
+        return name, hostenv.INSTALLED_SHELL, None
+    if installed is None:
+        return None, None, f"no Omarchy {name} shell: {problem}"
+    if name == hostenv.LEGACY_HOST and not strict:
+        hostenv._note(
+            f"host {name!r} asked for, but the installed shell is Omarchy {installed} and "
+            f"{host_variable(name)} names no {name} shell: this run uses Omarchy {installed} and is labelled {installed}. "
+            f"Pass harness.INSTALLED or harness.available_hosts(), or set {host_variable(name)} to a {name} shell"
+        )
+        return installed, hostenv.INSTALLED_SHELL, None
+    return (
+        None,
+        None,
+        (
+            f"no Omarchy {name} shell: the installed shell is Omarchy {installed}; "
+            f"set {host_variable(name)} to an extracted {name} shell"
+        ),
+    )
 
 
-def available_hosts(wanted=KNOWN_HOSTS, what="", require=True):
-    """The hosts of `wanted` that can be used, in order. Prints a `SKIP` line
-    (naming `what`, the check or render being skipped) for each other one, e.g.
-    a retired 4.0. With `require`, none usable is an error, so a run without
-    any host fails instead of passing on SKIPs."""
-    usable = []
-    for name in wanted:
-        problem = host_problem(name)
-        if problem is None:
-            usable.append(name)
-        else:
+def default_hosts():
+    """The installed release plus every release whose FOAMY_HOST_* is set."""
+    installed, _ = installed_host()
+    releases = [installed] if installed else []
+    if test_host() == TEST_ROOT:
+        release, _ = host_dir(TEST_ROOT, strict=True)
+        releases.append(release)
+    for name in KNOWN_HOSTS:
+        if value := os.environ.get(host_variable(name)):
+            release, _, problem = hostenv._fixture_host(value, name)
+            if problem:
+                raise SystemExit(f"{host_variable(name)}: {problem}")
+            if release:
+                releases.append(release)
+    return list(dict.fromkeys(releases))
+
+
+def available_hosts(wanted=None, what="", require=True, strict=False):
+    """Discover configured releases, or select the usable entries of an explicit list.
+
+    A bad configured override is an error. Explicit lists are optional cases:
+    each unavailable entry gets a SKIP, and the first selector for each release wins.
+    """
+    if wanted is None:
+        releases = default_hosts()
+        if require and not releases:
+            raise SystemExit(installed_host()[1] or "no usable host")
+        return releases
+    usable = {}
+    selectors = list(wanted)
+    for name in selectors:
+        release, path, problem = resolve_host(name, strict)
+        if problem:
             print(f"SKIP {what + ' ' if what else ''}on {name}: {problem}", flush=True)
+        elif release not in usable:
+            # Preserve the selector if its release label would select a different tree.
+            usable[release] = name if name != release and resolve_host(release, strict)[1] != path else release
     if require and not usable:
-        raise SystemExit(f"no usable host among {', '.join(wanted)}")
-    return usable
+        raise SystemExit(f"no usable host among {', '.join(selectors)}")
+    return list(usable.values())
 
 
-def host_dir(name):
-    problem = host_problem(name)
+def host_dir(name, strict=False):
+    release, path, problem = resolve_host(name, strict)
     if problem:
         raise SystemExit(problem)
-    return HOSTS[name]
+    return release, path
 
 
 def _code_only(line):
@@ -345,8 +383,11 @@ class Run:
         fakebin=None,
         scale=1.0,
         system_bus="none",
+        strict=False,
     ):
-        self.host_name = host
+        # The release this run simulates: a legacy "4.5" on a 4.6 install
+        # becomes "4.6" here, and FOAMY_HOST / FOAMY_BAR_WINDOW follow it.
+        self.host_name, self.host = host_dir(host, strict)
         # Display scale (the screen's device pixel ratio): 1.25 renders what a
         # 125 % output shows, at 1.25x the pixels.
         self.scale = float(scale or 1.0)
@@ -359,7 +400,6 @@ class Run:
         self.system_bus_process = None
         self.log = ""
         self.ok = False
-        self.host = host_dir(host)
         self.sockets = _socket_dir()
         self.base = Path(tempfile.mkdtemp(prefix=f"{prefix}{os.getpid()}-"))
         self.root = self.base / "shell"
@@ -372,6 +412,9 @@ class Run:
         harness.mkdir()
         for path in (PREVIEW / "qml").glob("*.qml"):
             shutil.copyfile(path, harness / path.name)
+        if self.host_name == "4.5":
+            (harness / "MockBar.qml").rename(harness / "MockBarBase.qml")
+            shutil.copyfile(PREVIEW / "qml/4.5/MockBar.qml", harness / "MockBar.qml")
         (self.root / "shell.qml").write_text(shell_qml)
         for name, text in (extra or {}).items():
             target = self.root / name
@@ -517,6 +560,7 @@ class Run:
                 "OMARCHY_LANGUAGE_FILE": str(language_file),
                 "FOAMY_OUT": str(self.out),
                 "FOAMY_HOST": self.host_name,
+                "FOAMY_BAR_WINDOW": BAR_WINDOW[self.host_name],
                 "FOAMY_SCALE": str(self.scale),
                 **({"QT_SCALE_FACTOR": str(self.scale)} if self.scale != 1.0 else {}),
                 # A dead address until start() brings up the private bus.
@@ -549,7 +593,8 @@ class Run:
 
     def _start_bus(self, kind="session"):
         """A private dbus-daemon (`kind` session or system); its process, or
-        None when dbus-daemon is missing (the address stays dead)."""
+        None when dbus-daemon is missing (the address stays dead). A daemon
+        that exits or does not listen within 2 s stops the run (SystemExit)."""
         name = "bus" if kind == "session" else "system-bus"
         config = self.base / f"{name}.conf"
         socket = self.sockets / name
@@ -577,11 +622,15 @@ class Run:
             preexec_fn=_die_with_parent,
         )
         variable = "DBUS_SESSION_BUS_ADDRESS" if kind == "session" else "DBUS_SYSTEM_BUS_ADDRESS"
-        for _ in range(100):
-            if socket.exists():
-                self.env[variable] = f"unix:path={socket}"
-                break
-            time.sleep(0.02)
+        if not wait_for(socket.exists, 2, interval=0.02, stop=lambda: process.poll() is not None):
+            # A started daemon without its socket is a dead bus: stop it and
+            # fail here, not later with an unrelated D-Bus error in a test.
+            code = process.poll()
+            _kill_group(process)
+            if code is not None:
+                raise SystemExit(f"harness: the private {kind} bus did not start: dbus-daemon exited with {code}")
+            raise SystemExit(f"harness: the private {kind} bus socket {socket} did not appear within 2 s")
+        self.env[variable] = f"unix:path={socket}"
         return process
 
     @property
@@ -633,10 +682,14 @@ class Run:
         return self
 
     def stop(self):
-        """Kill qs's whole process group and the private bus; read the log."""
+        """Kill qs's whole process group, what is left of its session (a
+        helper under coreutils timeout leads a group of its own) and the
+        private buses; read the log."""
         if self.process is not None and self.process.poll() is None:
             _kill_group(self.process, signal.SIGTERM)
         _kill_group(self.process)
+        if self.process is not None:
+            hostenv._kill_session(self.process.pid)
         _kill_group(self.bus_process)
         _kill_group(self.system_bus_process)
         self.process = self.bus_process = self.system_bus_process = None
@@ -736,8 +789,6 @@ def gc(tmp=None, dry_run=False):
 
 
 if __name__ == "__main__":
-    import sys
-
     if sys.argv[1:2] == ["--gc"]:
         for path in gc(dry_run="--dry-run" in sys.argv):
             print(f"removed {path}")

@@ -31,33 +31,48 @@ edited in a plugin: change it here, then sync.
 | FoamyWallClock | `FoamyWallClock.qml` | Epoch-aligned seconds/minutes, with `enabled` demand gating; safe across daylight-saving fallback |
 | FoamyMotion | `FoamyMotion.qml` (singleton) | Durations through `Style.duration`, `reduceMotion`, named tokens |
 | FoamyI18n | `FoamyI18n.qml` (singleton), `FoamyI18nText.js`, `node-loader.cjs` | `t()`, `tn()` plurals, `number()`, `formatLocale`, `rightToLeft`; the shell's Translations. `FoamyI18nText.js`: its value substitution, and `translator(catalog, english)` for node tests |
-| FoamyPopup | `FoamyPopup.qml` | Stock `qs.Ui.KeyboardPanel` with the foamy surface and a lazy `body` |
+| FoamyPopup | `FoamyPopup.qml` | Stock `qs.Ui.KeyboardPanel` with the foamy surface and a lazy `body`; when the item in the body that has the keys hides, they go to the nearest key home that shows: the settings page while it shows (its Retry hiding as the retry starts), else the body's (Settings closing). It learns the item with the keys from the window's `activeFocusItem`, so it needs the popup's window to be active, as it is on the desktop: a test that runs the popup in a window that is not active, or in none, puts it in a window and activates it first (`requestActivate()`) |
 | FoamyPopupCard | `FoamyPopupCard.qml` | Stock `qs.Ui.PopupCard` with the foamy surface (menus, tray) |
 | FoamyIpc | `FoamyIpc.qml`, `FoamyIpcResolver.js`, `FoamyIpcPreference.qml` | IpcHandler that also registers with the shell's IpcRegistry (omarchy-shell socket); `prefer/others/call`; keep a shared target |
 | FoamyPeerIpc | `FoamyPeerIpc.qml` | Call another plugin's IPC: in-process, bounded `omarchy-shell` fallback |
 | FoamyShared | `FoamyShared.qml` (singleton), `FoamyMember.qml` | One leader per shell across per-monitor bar instances, open-popup demand |
 | FoamyHeader | `FoamyHeader.qml` | Icon, title, meta, trailing actions (at most three buttons; overflow into a ⋯ menu with Settings last), settings button |
-| FoamyHeroBand | `FoamyHeroBand.qml` | The tinted full-bleed header band: title row + hero slot, `centered` variant, compact settings form, own picture or scene |
+| FoamyHeroBand | `FoamyHeroBand.qml` | The tinted full-bleed header band: title row + hero slot, `centered` variant, compact settings form (its title optionally a FoamyTitleAction: `compactTitleAction`), own picture or scene; field mode (`field`, `fieldOrigin`, `fieldOpen`; not in the centred variant): a text field grows out of a header action across the title row, the band's height fixed |
 | FoamyMenu | `FoamyMenu.qml`, `FoamyMenuItem.qml` | In-card menu dropping from a button (the ⋯ menu): icons, separators, submenus, single-cursor keys, RTL |
+| FoamyBusyIcon | `FoamyBusyIcon.qml` | Shows the loading glyph while `spinning`, then restores `idleName` |
 | FoamyAction | `FoamyAction.qml` | Icon/label action button, settings button, spinner |
+| FoamyTitleAction | `FoamyTitleAction.qml` | A title that is a control (an editor's place): mark, text, chevron, hover fill and keys' ring, `activated(keyboard)`, elide with a capped tooltip, `menuAnchor` to hang a FoamyMenu from its start |
 | FoamyButton | `FoamyButton.qml` | Form button (primary/secondary/destructive, icon, busy, focus ring) |
 | FoamyPanelFooter | `FoamyPanelFooter.qml` | Footer: source or leading action, "Updated …", refresh |
 | FoamyInfoNote | `FoamyInfoNote.qml` | (i) beside a heading that opens an inline help note (instead of long tooltips) |
-| FoamyWheelScroll | `FoamyWheelScroll.qml` | Normal wheel/touchpad scrolling for any Flickable, `ensureVisible(item)` |
-| FoamyIcon | `FoamyIcon.qml` | Lucide superset, 118 names (ISC, `LICENSE-LUCIDE`); `tools/update-icons.py` |
-| FoamyDropdown | `FoamyDropdown.qml` | Stock Dropdown, foamy styled, RTL, never assigns over the caller's `value` (`LICENSE-OMARCHY`) |
+| FoamyWheelScroll | `FoamyWheelScroll.qml` | Normal wheel/touchpad scrolling for any Flickable, `ensureVisible(item)`; a click-away under its content (`spaceClicked`, `clickAway`) |
+| FoamyClickAway | `FoamyClickAway.qml` | A click on empty space takes the keys from a focused text field and gives them to its key home (`foamyKeyHome`); in FoamyPopup's body, FoamyWheelScroll's Flickables and settings pages by default |
+| FoamyIcon | `FoamyIcon.qml` | Lucide superset, 125 names (ISC, `LICENSE-LUCIDE`); `tools/update-icons.py` |
+| FoamyDropdown | `FoamyDropdown.qml` | Stock Dropdown, foamy styled, RTL, never assigns over the caller's `value`; a pick shows until `value` catches up, ends at once on `saveFailed(serial)` or, linked to a FoamyPrefsQueue (`queue`, `queueKey`), when the queue refuses that key (`LICENSE-OMARCHY`) |
 | FoamyTabs | `FoamyTabs.qml` | Tab row under the hero band: content-width underline tabs with icon, label and count, one open; labels elide from the last tab; one cursor stop with ←/→ between tabs, RTL, never assigns over the caller's `value` |
-| FoamyClipboard | `FoamyClipboard.qml`, `clipboard.sh` | Bounded clipboard read for a plugin that draws its own input and pastes without Qt: `start(primary)`, `read(text)` / `failed(message)` signals, one read at a time; `clipboard.sh` runs `wl-paste` under a 2 s kill deadline, at most 16 KiB of text without NUL, line breaks as spaces |
-| SafeTextField | `SafeTextField.qml` | Text field with bounded, out-of-process paste (through FoamyClipboard), `maximumLength`; `masked: true` for secrets: shows only •, value in `secretText`, no copy/cut/undo, no clipboard or primary-selection writes |
+| FoamyBoundedCollector | `FoamyBoundedCollector.qml` | A Process's stdout or stderr with a memory bound, in place of StdioCollector: keeps the start of the stream, at most `limit` characters (65536), drops the rest as it arrives and says so (`truncated`), and after a cut keeps nothing more until `clear()`; `text` read in `exited`, `clear()` in `started`. A character split between two pipe reads shows as U+FFFD (exact for ASCII or a stream in one read). A plugin synced before 0.14.0 adds it with `sync.sh <plugin> --add FoamyBoundedCollector` |
+| FoamyClipboard | `FoamyClipboard.qml`, `clipboard.sh` | Bounded clipboard read for a plugin that draws its own input and pastes without Qt: `start(primary)`, `read(text)` / `failed(message)` signals, one read at a time; `clipboard.sh` runs `wl-paste` under a 2 s kill deadline, at most 16 KiB of text without NUL, line breaks as spaces (kept as `\n` with `multiline`) |
+| SafeTextField | `SafeTextField.qml` | Text field with bounded, out-of-process paste (its own `Process` runs `clipboard.sh`; also for a middle release in a chord with another button, which Qt would paste itself), `maximumLength`; `masked: true` for secrets: shows only •, value in `secretText`, no copy/cut/undo, no clipboard or primary-selection writes; styled `runs` ({text, color}) drawn over its own glyphs, plain text when they don't match or text is selected |
+| SafeTextArea | `SafeTextArea.qml` | Multi-line SafeTextField: the same bounded paste (through FoamyClipboard) with line breaks kept, `maximumLength`, wrapping, `minimumHeight`/`maximumHeight` (scrolls past it), Enter for a newline, `keyPressed` hook (Ctrl+Enter), `editingFinished` on focus loss |
 | FoamyNumberField | `FoamyNumberField.qml`, `FoamyTextSettingField.qml` | Binding-safe numeric and text settings fields: draft, Enter/focus-out commit, Escape restore, step, validation, compact one-row form for short values |
-| FoamySettings | `FoamySettingsPage/Header/Section/Error/State.qml`, `FoamyToggle.qml` | Settings page skeleton (wheel scrolling, `ensureVisible`, section `info`), plain toggle rows, open/close state |
+| FoamySettings | `FoamySettingsPage/Header/Section/Error/State.qml`, `FoamyToggle.qml` | Settings page skeleton (wheel scrolling, `ensureVisible`, section `info`, a centred `columnWidth` on a wide page), plain toggle rows, open/close state |
 | FoamyCursor | `FoamyCursor.qml`, `FoamyCursorSurface.qml` | Single keyboard/pointer cursor model and row surface |
 | FoamyPrefs | `FoamyPrefs.js`, `FoamyPrefsQueue.qml`, `node-loader.cjs` | Schema (incl. array/object), queued saving (inline, else the CLI), an invalid stored array kept until a forced save (`storedProblems.<key>` says which), node loader for unit tests |
-| FoamyText | `FoamyText.js`, `node-loader.cjs` | `cap(text, lines, chars)` and `tooltip(text)`: text for a sink with no size bound of its own (the host bar tooltip), cut with a visible "…", never splitting a surrogate pair |
-| FoamySchedule | `FoamySchedule.js`, `FoamyScheduleDay.qml`, `node-loader.cjs` | A weekly on/off schedule (`scheduleMonday`…`scheduleSunday`, overnight ranges) with a snooze/resume override kept in a state file, and its settings row (switch, from/to fields, injectable label component). Opt-in: `sync.sh <plugin> --add FoamySchedule` |
+| FoamyText | `FoamyText.js`, `node-loader.cjs` | `cap(text, lines, chars)` and `tooltip(text)`: text for a sink with no size bound of its own (the host bar tooltip), cut with a visible "…", never between a letter and its marks or inside an emoji sequence, a flag or a surrogate pair |
+| FoamySchedule | `FoamySchedule.js`, `FoamyScheduleDay.qml`, `node-loader.cjs` | A weekly on/off schedule (`scheduleMonday`…`scheduleSunday`, overnight ranges) with a snooze/resume override kept in a state file, and its settings row (switch, from/to fields, injectable label component, the reason of a refused paste under the row, `saveFailed()` or a FoamyPrefsQueue link, `queue`/`queueKey`, for a range that was not saved; the link matches a later refusal by the range the row sent, so the row saves the range as it emits it). Opt-in: `sync.sh <plugin> --add FoamySchedule` |
 | FoamyNative | `FoamyNative.js`, `node-loader.cjs`, `native/native.py`, `native/build-native.sh`, `rust/release.toml`, `rust/foamy-helper/**`, `rust-toolchain.toml` and `.github/workflows/verify-native.yml` (plugin root) | Launch the plugin's bundled helper `bin/<arch>/<name>`, the shared Rust crate `foamy-helper`, the pinned toolchain and release profile, the build tool, and the CI workflow that rebuilds and attests the binaries. Opt-in: `sync.sh <plugin> --add FoamyNative` ([Native helpers](#native-helpers)) |
 
 Each file's header documents its API. Dependencies are in `kit/components.json`.
+
+Paste bounds: SafeTextField, SafeTextArea and FoamyClipboard read the
+clipboard and the primary selection only through `clipboard.sh` (2 s, 16 KiB).
+One path stays outside it. With an assistive technology bridge active
+(AT-SPI), an assistive client can call Qt's own paste action on a field's
+editor (the EditableText `PasteText` method); Qt then reads the whole
+clipboard text itself, on the UI thread, before any QML code runs (`qtbase`
+`src/gui/accessible/linux/atspiadaptor.cpp`). Qt does not check first that
+the editor is editable, so this holds for a masked field too; what Qt writes
+there clears the field. The kit cannot close this from QML.
 
 ## Sync
 
@@ -69,7 +84,10 @@ Each file's header documents its API. Dependencies are in `kit/components.json`.
 ```
 
 Sync writes `kit/` (components, a generated `kit/qmldir` registering the
-singletons, license notices), `tests/kit-check.sh`, root `REVIEW.md`, the
+singletons, license notices, and `kit/i18n-texts.json`, copied whole: the
+English texts kit components hand the plugin to translate, each with the
+component that hands it out and where it shows up, for the plugin's own
+catalog tests), `tests/kit-check.sh`, root `REVIEW.md`, the
 [tooling](#tooling) (`tests/validate.sh`, `kit/tooling/validate.py`,
 `mise.toml`, `ruff.toml`, `.oxlintrc.json`, `.qmlformat.ini`,
 `.github/workflows/checks.yml`), the review block in `AGENTS.md`, and
@@ -139,7 +157,13 @@ Fails when plugins are on different kit versions, a stamped file, notice or
 `REVIEW.md` was edited, the `AGENTS.md` review block is missing or stale, a
 native helper doesn't match its pin ([Native helpers](#native-helpers)), a
 published plugin is missing from the plugin list in foamy-kit's `AGENTS.md`
-(not checked with `--lint-only`), or the design lint finds a violation (see DESIGN.md, "Lint"). The lint covers
+(not checked with `--lint-only`), a catalog (`i18n/*.json`) lacks a text, or
+has it empty, that a kit component the plugin carries hands it to translate
+(`kit/i18n-texts.json`: the paste failures, the helper's unavailable text,
+the settings save errors; a plural entry counts as empty without a non-empty
+`other` form, the one `FoamyI18n.t()` shows; the message names the catalog,
+the text and the component; not checked with `--lint-only`), or the design
+lint finds a violation (see DESIGN.md, "Lint"). The lint covers
 git-tracked `.qml`/`.js` outside `tests/` and `preview/`.
 
 ## Tooling
@@ -166,7 +190,7 @@ under `--ci`) is a SKIP with the reason.
 | `kit-check` | `bash tests/kit-check.sh` |
 | `plugin-validate` | `omarchy-plugin-validate <plugin>` (host) |
 | `design-lint` | foamy-kit's `check.sh <plugin>`, with the kit at `$FOAMY_KIT` or (not under `--ci`) `~/GitHub/Personal/foamy-kit`; else SKIP with the reason. A `FOAMY_KIT` that is not a kit checkout fails |
-| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (`/usr/share/omarchy/shell`, or `FOAMY_HOST_45`) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
+| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (the installed shell or the configured test tree below) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
 | `qmlformat` | `/usr/lib/qt6/bin/qmlformat -s .qmlformat.ini`, compared with each file (host; Qt 6.12's output) |
 | `oxlint` | `.oxlintrc.json` over every `.js`/`.cjs`/`.mjs`. QML-loaded files are linted from a copy in which `.pragma`/`.import` lines are `//` comments (same line numbers); their top-level functions are QML's API, so an unused one is not reported |
 | `ruff`, `ruff-format` | `ruff check` and `ruff format --check` with `ruff.toml` (E, F, W, B, C901 at 15; E402 allowed in `tests/`) |
@@ -273,6 +297,15 @@ for pushes to main and dev and for pull requests, with read-only contents
 permission and no secrets; actions/checkout and jdx/mise-action are pinned by
 commit. It sits beside verify-native.yml, which still rebuilds and attests
 native helpers.
+
+foamy-kit's own CI also runs `.github/workflows/foamy-helper.yml`, which sync
+never copies: `cargo fmt --check`, Clippy with warnings as errors for each
+feature set (none, favicon, sandbox, tls, all) and `cargo test
+--all-features` of `kit/rust/foamy-helper`, with the toolchain
+`kit/rust/rust-toolchain.toml` pins, read-only contents permission and
+actions pinned by commit (`tests/test_sync_check.py` checks both). A crate
+test that needs a tool the runner lacks prints a `SKIP` line, which the job
+lists. A plugin's verify-native.yml tests its own helper crate.
 
 The design lint and the kit's test helpers (`preview/hostenv.py`,
 `harness.py`) are not synced, so in a plugin the job first fetches
@@ -689,8 +722,10 @@ subdirectory. Helpers never exit 126 or 127 themselves.
 ### Panics and arguments
 
 The release profile has `panic = "abort"`, so a panic would end in
-`SIGABRT` and a core dump. `json::run` and `json::serve` install the kit's
-panic hook (a reply where there is one, then exit 101); **every helper that
+`SIGABRT` and a core dump. `json::run`, `json::run_bytes` and `json::serve`
+install the kit's panic hook (a reply where there is one, then exit 101); a
+one-shot helper that encodes its reply line itself passes the bytes to
+`json::run_bytes` instead of keeping a hook of its own. **Every helper that
 runs its own loop or protocol calls `foamy_helper::process::exit_on_panic(101)`
 first thing in `main`**. Read argv with `std::env::args_os()` inside the
 `json::run` closure (or after the hook), never `std::env::args()` before it:
@@ -713,11 +748,11 @@ fn main() -> ExitCode {
 |---|---|
 | `hash` | `sha256`, `sha256_hex` (plain Rust, `hashlib.sha256` compatible; cache names and content hashes, not for secrets) |
 | `io` | `read_limited`, `read_stdin_limited`, `LineReader` (max line length; an overlong line is reported and skipped, the next one still reads) |
-| `json` | `to_line`/`write_line`/`print_line` (one compact line), `parse`, `serve` (JSON-lines loop: a reply per request, bad lines answered), `run` (one-shot entry point: always one JSON reply, also on failure and panic, which exits 101 instead of aborting), `Failure` (code, message, exit code), `error_reply` |
+| `json` | `to_line`/`write_line`/`print_line` (one compact line), `parse`, `serve` (JSON-lines loop: a reply per request, bad lines answered), `run` (one-shot entry point: always one JSON reply, also on failure and panic, which exits 101 instead of aborting), `run_bytes` (the same for a reply line the helper encodes itself: its finished bytes go out under `run`'s reply lock and panic hook), `Failure` (code, message, exit code), `error_reply` |
 | `fs` | `write_atomic` (temp file `O_EXCL\|O_NOFOLLOW`, exact mode, fsync, rename, directory fsync; refuses symlinks, foreign-owned targets and directories, and directories that are world-writable without the sticky bit; group-writable own directories, as with umask 002, are fine), `ensure_private_dir` (0700, checked), `read_file_limited` (no symlinks, FIFOs, devices) |
-| `lock` | `FileLock::try_exclusive`/`exclusive`/`exclusive_within` (`flock`; a missing lock file is created 0600, an existing one keeps its mode; owner checks), `runtime_dir(plugin)` (`$XDG_RUNTIME_DIR/<plugin>`, 0700), `try_runtime_lock` |
+| `lock` | `FileLock::try_exclusive`/`exclusive`/`exclusive_within` (`flock`; a missing lock file is created 0600, an existing one keeps its mode; owner checks), `runtime_dir(plugin)` (`$XDG_RUNTIME_DIR/<plugin>`, 0700; `NotFound` when `XDG_RUNTIME_DIR` is unset or not the user's own private directory, as `/tmp` is not), `try_runtime_lock` |
 | `child` | `Bounded`: deadline, per-stream output cap, kill of the whole process group on either, stdin feeding (all of it, also after the child closed its output), `keep_env`/`env_clear`, `new_session`, rlimits, `inherit_fd` (Python's `pass_fds`), `PR_SET_PDEATHSIG` by default; `stdin_fd` (standard input straight from an open file, still seekable), `nice`, `io_idle`; `pipe_into` → `Pipeline` (one child's standard output into another's input, moved with `splice` and counted: `run`, `run_with_progress`, `PipelineOutput`; see [Two-stage jobs](#two-stage-jobs)) |
-| `net` | `DeadlineStream` (wraps a `TcpStream`/`UnixStream`; re-arms the socket timeout to the time left before every read and write, so rustls, an HTTP parser or `read_to_end` on top is bounded as a whole; `DeadlineExceeded`, `is_deadline`), `set_deadline` for long-lived connections. Connecting and name resolution are outside it: use `TcpStream::connect_timeout` with the time left, on a resolved address |
+| `net` | `DeadlineStream` (wraps a `TcpStream`/`UnixStream`; re-arms the socket timeout to the time left before every read and write, so rustls, an HTTP parser or `read_to_end` on top is bounded as a whole; `DeadlineExceeded`, `is_deadline`), `set_deadline` for long-lived connections. Pass resolved addresses to `connect_addresses(&addresses, deadline)` to alternate IPv6 and IPv4 under the same deadline. Callers own DNS and address policy |
 | `process` | `exit_on_panic` (exit with a code instead of aborting), `die_with_parent` (`PR_SET_PDEATHSIG`), `new_session` (`setsid`), `limit` (rlimits), `set_umask`, `set_run_budget`/`run_deadline` (one deadline for the whole run: every `Bounded` child and `Pipeline` ends by then, none starts after it) |
 | `favicon` (feature) | `run` (browser-favicon.py's whole stdin/stdout contract), `resolve`, `lookup`, `Dirs`, `valid_png`, `valid_hostname`, `browser_roots`: favicons from local Chromium-family caches, never a web request; SQLite read by a built-in read-only reader (SQLite's `SHARED` lock on the live file, in-memory snapshot when the browser holds it, WAL frames, structural check) |
 | `sandbox` (feature) | `BpfFilter` (seccomp-BPF via `seccompiler`: `decoder()` is artwork.py's filter, `threaded_decoder()` the same for a decoder that runs threads; `to_bytes`, `memfd` for `bwrap --seccomp`; `Bounded::seccomp`), `ExecOnly` (Landlock: only the given files may be `execve`d, applied in `pre_exec`; an allowed dynamic loader can still run other binaries passed to it, so it stops a program from running hooks and helpers by path, not code already running in the child; `probe` = github_status's setpriv probe and fallback; `Bounded::exec_only`, `apply_to(&mut Command)`), `Bwrap` (bubblewrap argv builder, `readonly_host`, fd options, `bounded`, `works`), `elf_interpreter`, `which` |
@@ -828,19 +863,70 @@ preview/publish-screenshots.sh ../foamy-audio /tmp/audio-shots fix-omarchy-45/au
 
 `render.py` runs Quickshell offscreen (software renderer, temp HOME and XDG
 dirs, no Wayland/Hyprland variables) against a host shell (only its QML is
-loaded, no host script or binary is ever run): the installed Omarchy 4.5
-shell, `/usr/share/omarchy/shell` (`FOAMY_HOST_45` overrides). Omarchy 4.0 is
-not supported since 0.9.0: `--host 4.0` stops with a message, `--host both`
-renders 4.5 into `<out>/4.5/` as it used to, `FOAMY_HOST_40` is ignored, and
-`harness.available_hosts()` prints a `SKIP … on 4.0` line for a 4.0 a caller
-still lists. Offscreen Qt has no
+loaded, no host script or binary is ever run). See "Hosts" below for which
+shell. Offscreen Qt has no
 layer shell, so the host's own `Ui/KeyboardPanel.qml` is loaded with its
 `PanelWindow` swapped for an item that draws into a simulated 1920x1080
-screen; its geometry and motion code is the host's. The bar window spans the
-screen, like the real 4.5 bar. Each run gets a
+screen; its geometry and motion code is the host's. The bar window has the
+host's shape (`ScreenSim`, from `FOAMY_BAR_WINDOW`): on 4.5 it spans the
+screen; on 4.6 it is a separate window the size of the strip, and
+`sim.anchor` lives in it. On 4.6, a point in the bar window's coordinates (a
+PopupCard's anchor rect) plus `sim.barOrigin` is the screen point. Each run gets a
 private D-Bus session (no service activation: the desktop's MPRIS players
 and notifications are invisible), and `qs` dies with the render, even when
-the render itself is killed; the temp dir is removed (`--keep` keeps it).
+the render itself is killed; `Run.stop()` also ends what is left of qs's
+session, so a helper that a plugin runs under coreutils `timeout` (a
+process group of its own) ends with the run; the temp dir is removed
+(`--keep` keeps it).
+
+### Hosts
+
+A host is an Omarchy release the harness can simulate: `"4.5"` or `"4.6"`.
+`harness.INSTALLED` (`--host installed`, the default) is the installed shell,
+`/usr/share/omarchy/shell`. Its release comes from pacman's record of the
+`omarchy` package (`/var/lib/pacman/local/omarchy-*/desc`). The harness never
+reads `/usr/share/omarchy/version`: the package leaves it stale (4.6.0-1 ships
+`4.0.0.alpha`). A missing record or an unknown release (4.7) is an error.
+
+- `FOAMY_HOST_45` / `FOAMY_HOST_46` point at a shell of that release, such as
+  an extracted package's `usr/share/omarchy/shell`. When the package root has
+  a `.PKGINFO` that names another release, the harness refuses the variable.
+  When the variable names the installed shell of another release (its path, a
+  symlink, a bind mount or a copy with the same bar and popup files), the
+  harness ignores it with a note. This covers plugin scripts that set
+  `FOAMY_HOST_45=/usr/share/omarchy/shell`.
+- For a test that runs once, pass `harness.test_host()` to `Run`. The
+  first configured tree wins in this order: `OMARCHY_TEST_ROOT/shell`,
+  `FOAMY_HOST_45`, `FOAMY_HOST_46`, `OMARCHY_SHELL_PATH`, installed shell.
+  The two unlabelled paths use the installed package record for the installed
+  directory, or the extracted package metadata and bar geometry for a fixture.
+  Use `run.host_name` for the numeric release.
+- `hostenv.root()`, `isolate()` and `make()` select one tree in that same
+  order. For a matrix test that assembles its own shell, run each case in
+  a process with only that case's tree configured. A matrix built with
+  `harness.Run` gets the selected shell and its language data for each run.
+- `harness.available_hosts()` lists each configured release once, starting
+  with the installed release. A named override selects the fixture for that
+  release, including when it matches the installed release. A bad override
+  fails discovery. An explicit list skips unavailable entries and keeps the
+  first usable selector for each release. With `require=True`, at least one
+  host must be usable.
+- `harness.Run(harness.INSTALLED, …)`, `--host installed` and trio's Before
+  always load the installed directory. `run.host_name` and `FOAMY_HOST`
+  identify the release, and `FOAMY_BAR_WINDOW` identifies its geometry.
+- Legacy `"4.5"`: plugin tests that pass `"4.5"` literally keep working.
+  When there is no 4.5 shell and the installed shell is 4.6, the run uses
+  4.6, says so on stderr, and is labelled `4.6`. To migrate, loop over
+  `harness.available_hosts()`, or pass `harness.INSTALLED`. To test real 4.5,
+  set `FOAMY_HOST_45`. Strict callers do not get this alias:
+  `render.py --host 4.5` and `Run(…, strict=True)` use 4.5 or fail. Remove
+  the alias when no plugin passes `"4.5"` literally.
+- `render.py --host 4.5|4.6` renders exactly that release, and
+  `--host both` renders each configured release into `<out>/<release>/`.
+  `--host 4.0` stops with a message, and `FOAMY_HOST_40` is ignored.
+- `FOAMY_PACKAGE_ROOT` (default `/`) is the root under which the harness
+  looks for the package record and the installed shell. Tests use it to
+  point at a fake root.
 
 What a run's processes (qs, the plugin's `Process`es, the host QML) can
 reach is isolated by default (0.9.0):
@@ -912,7 +998,7 @@ import "../kit"
 import ".." as Plugin
 Item {
   id: preview
-  required property QtObject bar          // mock bar facade (barSize, popout, shell.updateEntryInline)
+  required property QtObject bar          // mock bar facade (barSize, the theme's bar colours, popout, shell.updateEntryInline)
   required property Item anchorItem       // the bar button on the simulated screen
   property var previewStates: ["default", "empty", "settings"]
   property string previewState: "default" // set by the harness before each capture
@@ -943,12 +1029,20 @@ property, the same object. Write each read so that it adds no qmllint entry
   both lint clean (the `var` property also ends the old `missing-property`
   entries for calls on `popup.bodyItem`);
 - inside the `body` Component, qmllint reports every read of the preview's
-  scope as `unqualified`, `preview.…` included, so no form is clean there:
-  leave an existing `popup.…` as it is, and its baselined entry still
-  matches; rewriting it only swaps one entry for another.
+  scope as `unqualified`, `preview.…` included, unless the file starts with
+  `pragma ComponentBehavior: Bound` (foamy-todoist's preview has it). The
+  Component is then bound to the preview's context, the preview renders
+  the same, and reads through the root id (`preview.previewState`,
+  `preview.popup.…`) lint clean; a bare `popup.…` stays `unqualified`, so
+  qualify it as well. With the pragma an id of the file wins over a
+  property of the same name in the body's objects. Without it no form is
+  clean there: leave an existing `popup.…` as it is, and its baselined
+  entry still matches; rewriting it only swaps one entry for another.
 
 Per state it writes `<state>-screen.png` (bar strip and the popup where
-FoamyPopup puts it) and `<state>.png` (the card). Options: `--states`,
+FoamyPopup puts it) and `<state>.png` (the card, with an alpha channel: the
+corners outside a rounded card are transparent, also when the card holds
+an opaque rectangle or image). Options: `--states`,
 `--theme dark|light|<colors.toml>`, `--language da`, `--position`,
 `--rounding`, `--scale 1.25` (display scale: windows get that device pixel
 ratio, PNGs are in device pixels, layout stays logical, like a 125 % output),
@@ -956,7 +1050,12 @@ ratio, PNGs are in device pixels, layout stays logical, like a 125 % output),
 code the plugin has a catalog for (`i18n/<code>.json`, or its base
 language's); without one the render stops instead of showing English.
 Omarchy's Norwegian is `no`: `--language nb` renders `no` when only
-`no.json` exists.
+`no.json` exists. The mock `bar` (preview/qml/MockBar.qml, also in tests
+through `import "harness"`) inherits the selected host's `PluginBarApi`, so
+feature detection sees that release's properties. It has the theme's bar colours, as the host's bar
+binds them: `foreground` and `barForeground` the bar text, `background` the
+bar background, `urgent` the bar's active colour; so a host part a popup
+draws in them (PanelSlider) looks in either theme as it does on the host.
 
 Other preview shapes (examples in `tests/fixtures/demo-plugin/preview/`):
 
@@ -973,10 +1072,13 @@ MultiEffect, ShaderEffect and layer effects draw nothing under the software
 renderer the harness uses (as under Omarchy CPU rendering): gate them so the
 content still reads without them (DESIGN.md, "Effects").
 
-Temp dirs: each run owns one PID-tagged dir under the temp dir (`$TMPDIR`,
-else `/tmp`) and removes only that one. Never `rm -rf /tmp/foamy-kit-preview-*`
-— concurrent renders (other agents') live there. `python3 preview/harness.py
---gc` removes only dirs of runs whose process is gone.
+Temp dirs: each run owns two PID-tagged dirs, `run.base` under the temp dir
+(`$TMPDIR`, else `/tmp`) and its socket dir `run.sockets` (below), and
+`cleanup()` removes only those two. A run that is not cleaned up (a failed
+run kept to look at, a test killed midway) leaves both: remove both, by
+exact path, or run `python3 preview/harness.py --gc`, which removes only the
+dirs of runs whose process is gone. Never `rm -rf /tmp/foamy-kit-preview-*`
+— concurrent renders (other agents') live there.
 
 Sockets: a unix socket path holds at most 107 bytes, so each run keeps its
 runtime dir (`XDG_RUNTIME_DIR`, where qs binds
@@ -990,6 +1092,8 @@ test's `XDG_RUNTIME_DIR` is too long. Read the runtime dir from
 
 Comparing screenshots: `preview/compare.py old.png new.png` (or two
 directories). It compares RGB and alpha; never compare one without the other.
+It reads pictures up to 4096 x 4096 RGBA and inflates no more image data than
+their rows need; a larger or damaged PNG is unreadable (exit 2).
 
 ### Test helpers for plugins
 
@@ -1043,7 +1147,13 @@ import harness, hostenv
     `notify-send`): no Omarchy bin dir or `$APPDIR` on
     `PATH`/`LD_LIBRARY_PATH`, dead audio, system-bus and session-bus
     addresses, and no `WAYLAND_DISPLAY`, `HYPRLAND_INSTANCE_SIGNATURE` or
-    `DISPLAY`. A test on its own bus names it (`session_bus=os.environ["DBUS_SESSION_BUS_ADDRESS"]`
+    `DISPLAY`. No host command runs, by name or through `OMARCHY_PATH`:
+    `OMARCHY_PATH` is a private tree in `base` (the host's `shell/` and
+    `default/` only, as `make()`'s), and every `omarchy`/`omarchy-*`
+    command left on `PATH` (`/usr/bin`, a wrapper in `~/.local/bin`) or in
+    Omarchy's bin dirs is a stub in its `bin/`, first on `PATH`, that logs
+    the call to `<base>/host-commands.log` and exits 127; `make()` puts its
+    own stubs in front. A test on its own bus names it (`session_bus=os.environ["DBUS_SESSION_BUS_ADDRESS"]`
     inside `dbus-run-session`); one that runs on the live compositor on
     purpose passes `display=True`, which raises RuntimeError unless the user
     set `FOAMY_TEST_DESKTOP=1`. Set `QT_QPA_PLATFORMTHEME` (`basic`) for
@@ -1055,13 +1165,16 @@ import harness, hostenv
     `<base>/omarchy-calls.log` and succeed; `omarchy-shell` reaches the test's
     own shell (`qs ipc -n -p <app>`), never the live one. `stubs` replaces or
     adds scripts; `calls(base)` reads the log.
-  - `check(env, *outputs)`: fails when a host bin dir is on `PATH` or a host
-    script's path shows up in the outputs.
+  - `check(env, *outputs)`: fails when a host bin dir is on `PATH`,
+    `OMARCHY_PATH` is a host tree (the session's `/usr/share/omarchy`: its
+    `bin/` is not the stubs), or a host script's path shows up in the
+    outputs.
   - `fake_helper_plugin(plugin, dest, helper, script)`: a copy of the plugin
     whose `bin/<arch>/<helper>` is a script, so `FoamyNative` launches the
     fake.
   - `clipboard_fakes(folder, env=None)`: stand-ins for a test of
-    `kit/clipboard.sh` (directly, or through `SafeTextField` in a qs):
+    `kit/clipboard.sh` (directly, or through `SafeTextField`,
+    `SafeTextArea` or `FoamyClipboard` in a qs):
     `wl-paste`, `clipboard-fixture MODE` and `timeout` in `folder`; returns
     `TEST_CLIPBOARD_STATE` and `PATH` (`folder` first) to add to the
     environment. The stand-in wl-paste is bash builtins only, so it starts
@@ -1069,7 +1182,10 @@ import harness, hostenv
     for the modes whose outcome is that deadline (`CLIPBOARD_DEADLINE_MODES`:
     stall, slow, ignore) and gives every other mode 60 s: a paste through
     six processes on a loaded machine no longer fails a test that is
-    otherwise right. clipboard.sh itself is unchanged. Modes and the files
+    otherwise right. It changes only clipboard.sh's read (`timeout
+    --signal=KILL 2s bash <clipboard.sh> _read …`): any other command under
+    `timeout`, also one with the same 2 s, keeps its own deadline.
+    clipboard.sh itself is unchanged. Modes and the files
     each paste writes (`<state>.args`, `<state>.pid`) are in the docstring;
     `tests/test_clipboard.py` is a full example.
   - `ProcessGroup(argv, **popen)`: a `qs` (or service) the test starts
@@ -1079,8 +1195,10 @@ import harness, hostenv
     started go too; `Popen.terminate()` stopped qs alone and left their
     children running. `wait(timeout)` returns the exit status, or None while
     it runs; wait through it, not `.process.wait()`, so the group id stays
-    reserved until `stop()`. A child that makes its own session or group
-    (`setsid`, coreutils `timeout`) is outside it.
+    reserved until `stop()`. A child that leads a group of its own
+    (coreutils `timeout`) stays in the leader's session, and `stop()` kills
+    what is left of it too; only a child that makes its own session
+    (`setsid`) is outside it.
 
     ```python
     with hostenv.ProcessGroup(["qs", "-p", str(app), "--no-color"], env=env, stdout=log) as shell:
@@ -1107,17 +1225,19 @@ preview/render.py ../foamy-power --trio --url-prefix https://raw.githubuserconte
 ```
 
 Renders each view: `<view>-before.png` (the `origin/dev` tree,
-`--dev-ref`) and `<view>-after-4.5.png` (the working tree), and writes
+`--dev-ref`, on the installed shell) and `<view>-after-<release>.png` (the
+working tree, on each configured release), and writes
 `trio.md`, a PR-body table. Before comes from `git archive`
 (the plugin repo is not touched), with layer-shell windows (pre-kit popup
 forks, overlay windows) swapped for the offscreen stand-in — only the windows
 and their own `anchors { }` blocks are rewritten — and bare `Color.` qualified
 (Qt 6.12 shadows it), so dev looks as it did. Describe the dev UI in
 `preview/Before.qml` in the current tree (or `--before-preview FILE`); else dev's
-own `preview/Preview.qml` is used. When dev's popup fork is clipped on 4.5
-(the 120 px card the kit fixed) or dev doesn't render, the column header says
+own `preview/Preview.qml` is used. When dev's popup fork is clipped (the
+120 px card the kit fixed, on 4.5's full-screen bar window) or dev doesn't render, the column header says
 so. Card images only;
-`--states` limits the views.
+`--states` limits the views. Each render's log stays beside the images
+(`render-before.log`, `render-after-<release>.log`).
 
 `publish-screenshots.sh` commits PNGs to the plugin's orphan `pr-assets`
 branch through a temporary worktree (the working tree is untouched), prints
@@ -1125,9 +1245,10 @@ branch through a temporary worktree (the working tree is untouched), prints
 
 ## Compatibility
 
-Plugins and the kit target Omarchy 4.5, the installed shell, and nothing
-else: 0.9.0 removed the 4.0 code paths, the `--host 4.0` harness option and
-`FOAMY_HOST_40`. The stock KeyboardPanel and PopupCard bring the host's own
+Plugins and the kit target Omarchy 4.6, the installed shell, and keep
+working on 4.5 (see "Hosts" under Preview). 0.9.0 removed the 4.0 code paths,
+the `--host 4.0` harness option and `FOAMY_HOST_40`. The stock KeyboardPanel
+and PopupCard bring the host's own
 behaviour; `FoamyI18n` uses the shell's `Translations`, `FoamyMotion` its
 `Style.duration`, and `FoamyIpc` registers with its `IpcRegistry`.
 
@@ -1137,32 +1258,61 @@ behaviour; `FoamyI18n` uses the shell's `Translations`, `FoamyMotion` its
 tests/run-all.sh             # every test
 tests/validate.sh            # the linters and formatters, then tests/suite.sh (run-all.sh)
 tests/validate.sh --ci       # what CI runs: tests/suite.sh --ci is the node, sync/check,
-                             # validate and image-compare tests
+                             # validate, image-compare and clipboard tests
 ```
 
 `test_validate.py` runs a synced plugin's own `tests/validate.sh`: QML-loaded
 JavaScript linted through its directives, baselines (line shifts, grown
 complexity, fixed entries), kit-owned files left alone, reasons required, a
-missing pinned tool, the suite hook and `--ci`. It needs `mise install`.
+missing pinned tool or one at another version, a misspelt check name, the
+suite hook, `--fast` and `--ci`, a local lint config that must extend the
+kit's, and root scripts listed in `foamy-kit.lock` left unlinted. It needs
+`mise install`. `run-all.sh` fails when a test file in `tests/` is not run by
+one of its lines.
 
-Host-based tests run on 4.5 (`/usr/share/omarchy/shell`, or `FOAMY_HOST_45`).
+Host-based tests run on the installed release, and also on each release
+whose `FOAMY_HOST_45` / `FOAMY_HOST_46` is set (see "Hosts").
+To test both releases on a 4.6 install, set `FOAMY_HOST_45` to an extracted
+4.5 package's `usr/share/omarchy/shell`.
 
 Runs FoamyPrefs, FoamyText, FoamySchedule and FoamyI18nText unit tests (node, through `kit/node-loader.cjs`), sync/check/lint
 on throwaway copies, the FoamyPopup geometry test (4 bar positions, max
-height, menu padding, plus the old fork as a negative control), runtime
-tests of i18n/motion/palette/prefs/cursor/leader election/IPC
-(English, Danish, Arabic), the 0.2 features (icons, tokens, dropdown binding,
-prefs queue inline and CLI with fake `omarchy`, IPC preference and peer
-calls, settings state, private D-Bus), how a prefs-queue CLI save ends
+height, menu padding, `ensureBody()`, the bar window's shape per host, the
+PopupCard on screen next to its icon, plus the old fork: it misplaces in 4.5's
+full-screen bar window, the negative control, and places right in 4.6's strip
+window), runtime tests of i18n/motion/palette with a live theme
+switch/cursor/icon mirroring/leader takeover/IPC (English, Danish, Arabic),
+the 0.2 features (icons, dropdown binding, number and text settings fields
+through real keys, prefs queue inline and CLI with fake `omarchy`, the
+pending-value expiry, IPC preference and peer calls with their failures,
+settings state), the wall clock across the Oslo DST fallback
+(`test_clock.py`), how a prefs-queue CLI save ends
 (`test_lifecycle.py`: exit, failed start, deadline, capped stderr, stopped,
 queue destroyed, an array save's stuck child killed with it so it never
-writes late; and a peer call that can't start), a `qs ipc` argument probe, harness
+writes late; and a peer call that can't start), FoamyBoundedCollector on a
+real child's stdout and stderr (`test_collector.py`: the bound over 4 MiB of
+output, `truncated`, order across reads, a surrogate pair at the cut, also
+with more output in a later read, `clear()`), a `qs ipc` argument probe, harness
 leak tests, the demo, menu-card and service previews, and (0.4.0,
 LTR/RTL, scale 1.0 and 1.25) the header overflow menu (`test_menu.py`), the
-centred band, footer, buttons, info note and screen-height popups
-(`test_components.py`), the tab row (`test_tabs.py`: LTR/RTL, the
-standard and wide popup, dark and light), and wheel scrolling (`test_wheel.py`, which also
-prints how far Qt's own Flickable gets per notch).
+centred band, footer, buttons, info note and FoamyPopupCard height
+(`test_components.py`), FoamyButton's inert and disabled labels measured
+from the drawn card in dark, light, a dim red, a mid and a dim accent, and
+read through each change of state, also under the pointer, and their
+see-through fills on a tinted surface (`test_button_states.py`),
+the tab row (`test_tabs.py`: 6 runs that cover every
+pair of LTR/RTL, the standard and wide popup and both scales in dark, plus
+light in both directions), the keys' cursor border on every control
+that takes the cursor and on the buttons the band, header, footer and
+info note own, measured from the drawn card in dark and light, and a
+pointer move inside a control taking the keys' look back while items
+moving under a still pointer do not (`test_keys_border.py`), and wheel scrolling and the settings page's focus
+follow (`test_wheel.py`, which also prints how far Qt's own Flickable gets per
+notch).
+A plain SafeTextField through real keys, the mouse and real pastes
+(`test_text_field.py`: paste races and refusals, undo and redo, scrolling, the
+primary selection by a middle click and by a middle release that reaches the
+editor itself, maximumLength, Shift+Insert, Tab and Return).
 `tests/fixtures/demo-plugin` is a reference plugin built only from the kit.
 FoamyNative (0.5.0): `native.test.cjs` (command builder and the real `bash
 exec` launch: arguments verbatim, exit 126/127) and `test_native.py` (subdirectory

@@ -1,7 +1,6 @@
 # qmllint findings accepted when the check was adopted. tests/validate.sh fails on any
 # finding not listed here. Regenerate with `tests/validate.sh --update-baseline qmllint`
 # only to drop fixed entries or after reviewing every added one; never to pass a check.
-kit/FoamyButton.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var base = Commons.Color.accent
 kit/FoamyDropdown.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < options.length; i++)
 kit/FoamyDropdown.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < options.length; i++) {
 kit/FoamyDropdown.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < root.options.length; i++)
@@ -96,17 +95,10 @@ kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope i
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var entry = level[i]
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var h0 = root.anchorItem.mapToItem(holder, 0, 0)
 kit/FoamyMenu.qml: missing-property: Member "foamyMenuReserve" not found on type FoamyMenu::_reserveHolder with type QQuickItem | _reserveHolder.foamyMenuReserve = 0
-kit/FoamyMenu.qml: missing-property: Member "foamyMenuReserve" not found on type FoamyMenu::_reserveHolder with type QQuickItem | holder.foamyMenuReserve = h0.y + root.anchorItem.height + FoamyStyle.gapSmall + naturalHeight + margin
+kit/FoamyMenu.qml: missing-property: Member "foamyMenuReserve" not found on type FoamyMenu::_reserveHolder with type QQuickItem | holder.foamyMenuReserve = root._reserved
 kit/FoamyMenu.qml: missing-property: Member "place" not found on type "QQuickItem" | _overlay.place()
 kit/FoamyMenu.qml: missing-property: Member "place" not found on type "QQuickItem" | _overlay.place()
 kit/FoamyMenu.qml: missing-property: Member "place" not found on type "QQuickItem" | _overlay.place()
-kit/FoamyMenu.qml: unqualified: Unqualified access | Accessible.onPressAction: root.activate(index)
-kit/FoamyMenu.qml: unqualified: Unqualified access | onClicked: root.activate(row.index)
-kit/FoamyMenu.qml: unqualified: Unqualified access | onEntered: root.hover(row.index)
-kit/FoamyMenu.qml: unqualified: Unqualified access | onPositionChanged: root.hover(row.index)
-kit/FoamyMenu.qml: unqualified: Unqualified access | readonly property bool current: root._index === index
-kit/FoamyMenu.qml: unqualified: Unqualified access | readonly property bool isBack: modelData === root._back
-kit/FoamyMenu.qml: unqualified: Unqualified access | width: list.width
 kit/FoamyMenuItem.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < items.length; i++)
 kit/FoamyMotion.qml: import: Type FoamyMotion not declared as singleton in qmldir but using pragma Singleton
 kit/FoamyNumberField.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < s.length; i++) {
@@ -118,8 +110,6 @@ kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scop
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"\s*(#.*)?$/.exec(lines[i])
 kit/FoamyPalette.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var value = theme[keys[i]]
 kit/FoamyPalette.qml: import: Type FoamyPalette not declared as singleton in qmldir but using pragma Singleton
-kit/FoamyPalette.qml: missing-property: Member "background" not found on type "QObject" | readonly property color background: Commons.Color.popups.background
-kit/FoamyPalette.qml: missing-property: Member "text" not found on type "QObject" | readonly property color text: Commons.Color.popups.text
 kit/FoamyPeerIpc.qml: unqualified: Unqualified access | root.running = Math.max(0, root.running - 1)
 kit/FoamyPeerIpc.qml: unqualified: Unqualified access | root.running = Math.max(0, root.running - 1)
 kit/FoamyPopup.qml: incompatible-type: Cannot assign binding of type QObject to QQuickItem | readonly property Item bodyItem: bodyLoader.item

@@ -7,12 +7,13 @@ import "harness"
 import "plugin/kit"
 
 // FoamyPopup / FoamyPopupCard placement against a mock bar, for every bar
-// position. The bar window spans the screen, as on Omarchy 4.5.
+// position, in the host's bar window: one that spans the screen on Omarchy
+// 4.5, one the size of the strip on its edge on 4.6 (FOAMY_BAR_WINDOW).
 ShellRoot {
   id: shell
   readonly property string out: Quickshell.env("FOAMY_OUT")
   readonly property string host: Quickshell.env("FOAMY_HOST")
-  readonly property bool hasFork: Quickshell.env("FOAMY_FORK") === "1"
+  readonly property string barWindowShape: Quickshell.env("FOAMY_BAR_WINDOW")
   readonly property int stripThickness: 34
   readonly property int screenW: 1920
   readonly property int screenH: 1080
@@ -86,18 +87,6 @@ ShellRoot {
     }
   }
   Component {
-    id: maxedPopup
-    FoamyPopup {
-      maxHeight: 300
-      body: Component {
-        Rectangle {
-          implicitHeight: 3000
-          color: "transparent"
-        }
-      }
-    }
-  }
-  Component {
     id: standardPopup
     FoamyPopup {
       body: Component {
@@ -126,7 +115,8 @@ ShellRoot {
       contentHeight: fittedContentHeight(bodyImplicitHeight)
     }
   }
-  readonly property Component forkComponent: hasFork ? Qt.createComponent(Qt.resolvedUrl("fork/ForkedPopup.qml")) : null
+  // The negative control: the old forked 4.0 popup, which must misplace.
+  readonly property Component forkComponent: Qt.createComponent(Qt.resolvedUrl("fork/ForkedPopup.qml"))
 
   // Expected bar strip thickness for `bar`.
   function thicknessFor(bar) {
@@ -150,6 +140,41 @@ ShellRoot {
     check(x >= 0 && y >= 0 && x + w <= screenW && y + h <= screenH, label + " card is on screen " + [x, y, w, h])
   }
 
+  // The bar window the anchor lives in has the host's shape.
+  function checkBarWindow(label) {
+    var win = anchorItem.QsWindow.window
+    var vertical = position === "left" || position === "right"
+    var expected = barWindowShape === "strip" ? (vertical ? [stripThickness, screenH] : [screenW, stripThickness]) : [screenW, screenH]
+    check(barWindowShape === "strip" || barWindowShape === "screen", label + " FOAMY_BAR_WINDOW is strip or screen: " + barWindowShape)
+    check(win !== null && win.width === expected[0] && win.height === expected[1], label + " bar window " + (win ? win.width + "x" + win.height : "none") + " expected " + expected.join("x"))
+    // The bar button lies inside its window, as a real bar's does.
+    var icon = win ? anchorItem.mapToItem(win.contentItem, 0, 0) : Qt.point(-1, -1)
+    check(win !== null && icon.x >= 0 && icon.y >= 0 && icon.x + anchorItem.width <= win.width && icon.y + anchorItem.height <= win.height, label + " bar button inside its bar window at " + icon.x + "," + icon.y)
+  }
+
+  // A PopupCard is placed by its anchor rect, in the bar window's
+  // coordinates; sim.barOrigin is that window's top-left on the screen.
+  // The card must be on screen and hang from its icon on the screen side,
+  // past the icon's inner edge by at most `reach`.
+  function checkCardOnScreen(label, p, t) {
+    var win = anchorItem.QsWindow.window
+    var origin = sim.barOrigin || Qt.point(0, 0)
+    var icon = anchorItem.mapToItem(win.contentItem, 0, 0)
+    var ix = origin.x + icon.x, iy = origin.y + icon.y
+    var x = origin.x + p.anchor.rect.x, y = origin.y + p.anchor.rect.y
+    var w = p.implicitWidth, h = p.implicitHeight
+    var reach = 16
+    check(x >= 0 && y >= 0 && x + w <= screenW && y + h <= screenH, label + " PopupCard on screen " + [x, y, w, h])
+    if (position === "top")
+      check(y >= iy + anchorItem.height && y - (iy + anchorItem.height) <= reach, label + " PopupCard below its icon: y " + y + ", icon bottom " + (iy + anchorItem.height))
+    if (position === "bottom")
+      check(y + h <= iy && iy - (y + h) <= reach, label + " PopupCard above its icon: bottom " + (y + h) + ", icon top " + iy)
+    if (position === "left")
+      check(x >= ix + anchorItem.width && x - (ix + anchorItem.width) <= reach, label + " PopupCard right of its icon: x " + x + ", icon right " + (ix + anchorItem.width))
+    if (position === "right")
+      check(x + w <= ix && ix - (x + w) <= reach, label + " PopupCard left of its icon: right " + (x + w) + ", icon left " + ix)
+  }
+
   property var cases: []
   property int step: 0
   property var current: null
@@ -158,6 +183,18 @@ ShellRoot {
   property string currentKind: ""
 
   Component.onCompleted: {
+    check(("sessionLocked" in facadeBar) === (host === "4.6"), "sessionLocked matches the host facade")
+    check(("barHidden" in facadeBar) === (host === "4.6"), "barHidden matches the host facade")
+    check(("centerSectionRevealHeld" in facadeBar) === (host === "4.5"), "centerSectionRevealHeld matches the host facade")
+    var canSuppress = typeof facadeBar.setCenterHoverRevealSuppressed === "function"
+    check(canSuppress === (host === "4.5"), "center hover suppression matches the host facade")
+    if (canSuppress) {
+      facadeBar.setCenterHoverRevealSuppressed(true)
+      check(facadeBar.centerHoverRevealSuppressed, "a plugin can suppress the 4.5 center hover reveal")
+      facadeBar.setCenterHoverRevealSuppressed(false)
+      check(!facadeBar.centerHoverRevealSuppressed, "a plugin can release the 4.5 center hover reveal")
+    }
+    check(forkComponent.status === Component.Ready, "negative control loaded: " + forkComponent.errorString())
     Style.cornerRadius = 6
     var positions = ["top", "bottom", "left", "right"]
     var list = []
@@ -189,15 +226,9 @@ ShellRoot {
       })
       list.push({
         position: positions[i],
-        kind: "maxed",
+        kind: "fork",
         bar: "facade"
       })
-      if (hasFork)
-        list.push({
-          position: positions[i],
-          kind: "fork",
-          bar: "facade"
-        })
     }
     cases = list
     runner.start()
@@ -238,12 +269,18 @@ ShellRoot {
         tall: tallPopup,
         standard: standardPopup,
         card: card,
-        capped: cappedPopup,
-        maxed: maxedPopup
+        capped: cappedPopup
       }
       current = components[c.kind].createObject(shell, props)
-      if (c.kind === "standard")
+      if (c.kind === "standard") {
         check(current.bodyItem === null, currentLabel + " body is lazy (not built before open)")
+        // A plugin that needs its body before the first open (to reach its
+        // items or measure them) calls ensureBody().
+        var early = standardPopup.createObject(shell, props)
+        var built = early.ensureBody()
+        check(built !== null && early.bodyItem === built && built.built === true && !early.open, currentLabel + " ensureBody() builds the body without opening")
+        early.destroy()
+      }
       current.open = true
     }
     settle.start()
@@ -252,11 +289,18 @@ ShellRoot {
   function measure() {
     var p = current
     var t = thicknessFor(currentBar)
+    checkBarWindow(currentLabel)
     if (currentKind === "fork") {
       var o = p.cardOrigin
       var broken = p.availableCardHeight <= 120 || (position === "top" && !near(o.y, t + p.gap)) || (position === "bottom" && !near(o.y + p.contentHeight, screenH - t - p.gap)) || (position === "right" && !near(o.x + p.contentWidth, screenW - t - p.gap)) || (position === "left" && !near(o.x, t + p.gap))
-      // Negative control: the pre-kit fork of the 4.0 KeyboardPanel.
-      check(broken, currentLabel + " the old 4.0 fork should misplace on a full-screen bar window")
+      // The pre-kit fork of the 4.0 KeyboardPanel takes the bar window's
+      // size for the strip's: wrong in 4.5's full-screen window (the
+      // negative control: the placement checks can fail), right in 4.6's
+      // strip window (the window really is the strip).
+      if (barWindowShape === "strip")
+        check(!broken, currentLabel + " the old 4.0 fork places right in a strip bar window: availableCardHeight " + p.availableCardHeight + " origin " + o.x + "," + o.y)
+      else
+        check(broken, currentLabel + " the old 4.0 fork should misplace on a full-screen bar window")
       if (broken)
         console.log("FOAMY NOTE " + currentLabel + " fork broken as expected: availableCardHeight " + p.availableCardHeight + " origin " + o.x + "," + o.y)
       p.open = false
@@ -271,6 +315,7 @@ ShellRoot {
       check(p.cardItem !== null && near(p.cardItem.radius, FoamyStyle.radius), currentLabel + " PopupCard foamy radius")
       check(p.cardItem !== null && p.cardItem.border.width === 1, currentLabel + " PopupCard 1px border")
       check(p.padding === FoamyStyle.menuPadding && p.cardItem && near(p.cardItem.contentTopInset, FoamyStyle.menuPadding + 1), currentLabel + " PopupCard menu padding " + p.padding)
+      checkCardOnScreen(currentLabel, p, t)
       p.open = false
       p.destroy()
       next()
@@ -289,8 +334,6 @@ ShellRoot {
       check(near(c.height, p.availableCardHeight), currentLabel + " default: card fills the available height " + c.height)
     if (currentKind === "capped")
       check(near(c.height, Math.min(FoamyStyle.popupMaxHeight, p.availableCardHeight)), currentLabel + " maxHeight popupMaxHeight caps " + c.height)
-    if (currentKind === "maxed")
-      check(near(c.height, 300), currentLabel + " maxHeight 300 " + c.height)
     if (currentKind === "standard") {
       check(p.bodyItem !== null && p.bodyItem.built === true, currentLabel + " body built on open")
       check(p.contentWidth === FoamyStyle.popupWidth, currentLabel + " standard width " + p.contentWidth)

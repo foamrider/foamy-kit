@@ -57,6 +57,10 @@ pub const MAX_DATABASE_BYTES: u64 = 32 * 1024 * 1024;
 pub const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 /// A cached icon younger than this is returned without a lookup.
 pub const CACHE_MAX_AGE: Duration = Duration::from_secs(86400);
+/// How far a cached icon's time may lie in the future and still count as
+/// written just now: a cache on a file system whose clock runs a little
+/// ahead of this one (NFS, SMB) dates every new icon slightly ahead.
+const CLOCK_AHEAD: Duration = Duration::from_secs(60);
 /// Icons kept in the cache directory (newest first).
 pub const CACHE_ENTRIES: usize = 256;
 
@@ -546,52 +550,28 @@ fn home() -> Result<PathBuf, Failure> {
     if let Some(home) = std::env::var_os("HOME") {
         return Ok(trim(home));
     }
-    passwd_home()
-        .map(trim)
+    // HOME is unset here, so this reads the passwd entry (getpwuid_r).
+    std::env::home_dir()
+        .map(|dir| trim(dir.into_os_string()))
         .ok_or_else(|| Failure::coded("RuntimeError", "could not determine the home directory"))
-}
-
-fn passwd_home() -> Option<OsString> {
-    let mut entry: libc::passwd = unsafe_zeroed_passwd();
-    let mut buffer = vec![0 as libc::c_char; 16384];
-    let mut result: *mut libc::passwd = std::ptr::null_mut();
-    // SAFETY: every pointer is valid for the call: `entry` and `result` are
-    // locals, `buffer` is a live allocation of the given length.
-    let rc = unsafe {
-        libc::getpwuid_r(
-            libc::getuid(),
-            &mut entry,
-            buffer.as_mut_ptr(),
-            buffer.len(),
-            &mut result,
-        )
-    };
-    if rc != 0 || result.is_null() || entry.pw_dir.is_null() {
-        return None;
-    }
-    // SAFETY: on success `pw_dir` points to a NUL-terminated string inside
-    // `buffer`, which is still alive.
-    let dir = unsafe { std::ffi::CStr::from_ptr(entry.pw_dir) };
-    Some(std::ffi::OsStr::from_bytes(dir.to_bytes()).to_owned())
-}
-
-fn unsafe_zeroed_passwd() -> libc::passwd {
-    // SAFETY: `struct passwd` is plain old data (pointers and integers), for
-    // which all-zero bytes are a valid value; getpwuid_r fills it in.
-    unsafe { std::mem::zeroed() }
 }
 
 impl Dirs {
     /// From `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `HOME` (or the passwd
-    /// entry), as the Python helper: a variable that is set is used as is,
-    /// even when empty or relative.
+    /// entry). An empty or relative XDG variable counts as unset, as the
+    /// XDG Base Directory spec says.
     pub fn from_env() -> Result<Dirs, Failure> {
-        let config = match std::env::var_os("XDG_CONFIG_HOME") {
-            Some(dir) => PathBuf::from(dir),
+        let xdg = |name: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+        };
+        let config = match xdg("XDG_CONFIG_HOME") {
+            Some(dir) => dir,
             None => home()?.join(".config"),
         };
-        let cache = match std::env::var_os("XDG_CACHE_HOME") {
-            Some(dir) => PathBuf::from(dir),
+        let cache = match xdg("XDG_CACHE_HOME") {
+            Some(dir) => dir,
             None => home()?.join(".cache"),
         };
         Ok(Dirs {
@@ -654,31 +634,50 @@ fn os_failure(error: io::Error) -> Failure {
 }
 
 /// A fresh cached icon at `target`: a regular file (not a symlink) younger
-/// than [`CACHE_MAX_AGE`] that is a [`valid_png`].
+/// than [`CACHE_MAX_AGE`] that is a [`valid_png`]. A file modified up to
+/// [`CLOCK_AHEAD`] in the future counts as age 0; one further ahead (the
+/// clock was set back) is not fresh: its age is unknown.
 fn cached(target: &Path) -> bool {
     let fresh = fs::symlink_metadata(target).is_ok_and(|meta| {
         let modified = meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64());
-        meta.file_type().is_file() && now - modified < CACHE_MAX_AGE.as_secs_f64()
+        let age = now - modified;
+        let age = if age < 0.0 && -age <= CLOCK_AHEAD.as_secs_f64() {
+            0.0
+        } else {
+            age
+        };
+        meta.file_type().is_file() && (0.0..CACHE_MAX_AGE.as_secs_f64()).contains(&age)
     });
     fresh
         && crate::fs::read_file_limited(target, MAX_ICON_BYTES as u64 + 1)
             .is_ok_and(|data| valid_png(&data))
 }
 
-/// Keeps the [`CACHE_ENTRIES`] newest `*.png` files in `cache`.
-fn prune(cache: &Path) {
+/// Keeps `keep` (the icon just written) and the [`CACHE_ENTRIES`] - 1
+/// newest other `*.png` files in `cache`. A file modified in the future
+/// (the clock was set back) counts as the oldest: its age is unknown.
+fn prune(cache: &Path, keep: &Path) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
     let mut files: Vec<(f64, PathBuf)> = fs::read_dir(cache)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|entry| entry.file_name().as_bytes().ends_with(b".png"))
+        .filter(|entry| entry.path() != keep)
         .filter_map(|entry| {
             let meta = fs::metadata(entry.path()).ok()?;
+            let modified = meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9;
             Some((
-                meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9,
+                if modified > now {
+                    f64::NEG_INFINITY
+                } else {
+                    modified
+                },
                 entry.path(),
             ))
         })
@@ -687,7 +686,7 @@ fn prune(cache: &Path) {
         b.0.total_cmp(&a.0)
             .then_with(|| b.1.as_os_str().as_bytes().cmp(a.1.as_os_str().as_bytes()))
     });
-    for (_, path) in files.iter().skip(CACHE_ENTRIES) {
+    for (_, path) in files.iter().skip(CACHE_ENTRIES - 1) {
         let _ = fs::remove_file(path);
     }
 }
@@ -721,9 +720,19 @@ fn resolve_with(
     let digest = crate::hash::sha256(format!("{browser}\n{host}").as_bytes());
     let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let target = dirs.cache.join(format!("{name}.png"));
+    // A relative cache (from a relative HOME) has no URI, and a relative
+    // HOME also makes the browser profiles relative: refuse both before
+    // anything is read or written relative to the working directory.
+    let source = file_uri(&target)?;
+    if !dirs.config.is_absolute() {
+        return Err(Failure::coded(
+            "ValueError",
+            "the browser profile directory is relative",
+        ));
+    }
     if cached(&target) {
         return Ok(Reply {
-            source: file_uri(&target)?,
+            source,
             status: "cached",
         });
     }
@@ -747,9 +756,9 @@ fn resolve_with(
     crate::fs::write_atomic(&target, &found.data, 0o600).map_err(os_failure)?;
     // Bound the shared cache; each plugin falls back if an older displayed
     // file expires.
-    prune(&dirs.cache);
+    prune(&dirs.cache, &target);
     Ok(Reply {
-        source: file_uri(&target)?,
+        source,
         status: "found",
     })
 }

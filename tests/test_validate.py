@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """tests/validate.sh (kit/tooling/validate.py) on a synced copy of the demo
 plugin: QML-loaded JavaScript is linted, not skipped; baselines fail only on
-new findings (and on grown complexity); kit-owned files are never linted or
-reformatted; a missing pinned tool, an unreasoned exclusion or a missing
-suite hook fails; --ci skips the host checks with a reason.
+new findings (and on grown complexity); kit-owned files (kit/ and the root
+files foamy-kit.lock lists) are never linted or reformatted; a missing or
+mismatched pinned tool, an unreasoned exclusion, a local lint config that
+does not extend the kit's, a misspelt check name or a missing suite hook
+fails; --ci skips the host checks with a reason; --fast reaches the suite.
 
 Needs the tools mise.toml pins (`mise install`); Qt 6 qmllint and the Omarchy
 shell for the qmllint part (SKIP without them)."""
@@ -13,10 +15,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import KIT_ROOT, report, synced_demo  # noqa: E402
+from common import KIT_ROOT, harness, report, synced_demo  # noqa: E402
 
 
 def validate(plugin, *args, env=None, kit=KIT_ROOT):
@@ -113,7 +116,6 @@ def main():
         code != 0 and "grew:" in out and "now 19, baseline 17" in out,
         summary(out),
     )
-    (plugin / "tool.py").write_text("def pick(x):\n    return x\n")
     (plugin / "tool.py").unlink()
     (plugin / "kit/stray.py").write_text("import os\nx=( 1,\n2 )\n")
     code, out = validate(plugin, "--only", "ruff-format,vulture")
@@ -146,12 +148,25 @@ def main():
     code, out = validate(plugin, "--only", "shellcheck,shfmt")
     ok &= report(
         "shellcheck and shfmt check repository scripts",
-        code != 0 and "SC2086" in out and "FAIL  shfmt" in out and "kit-check.sh" not in out,
+        code != 0 and "SC2086" in out and "FAIL  shfmt" in out,
         summary(out),
     )
     (plugin / "run.sh").write_text('#!/bin/bash\nif [ -n "$1" ]; then\n  echo "$1"\nfi\n')
     code, out = validate(plugin, "--only", "shellcheck,shfmt")
     ok &= report("a clean script passes", code == 0, summary(out))
+    # A root script that foamy-kit.lock lists (not under kit/) is the kit's:
+    # the same findings in it fail nothing. run.sh stays, so the checks run.
+    kit_check = plugin / "tests/kit-check.sh"
+    synced = kit_check.read_bytes()
+    with kit_check.open("a") as script:
+        script.write('if [ -n "$1" ]; then\n    echo $1\nfi\n')
+    code, out = validate(plugin, "--only", "shellcheck,shfmt")
+    ok &= report(
+        "lock-listed root scripts are neither linted nor formatted",
+        code == 0 and "PASS  shellcheck" in out and "PASS  shfmt" in out,
+        summary(out),
+    )
+    kit_check.write_bytes(synced)
     (plugin / "run.sh").unlink()
 
     # Exclusions need a reason and a known check.
@@ -163,15 +178,83 @@ def main():
     ok &= report("an exclusion naming an unknown check fails", code != 0 and "unknown check" in out, summary(out))
     (lint / "exclude.txt").unlink()
 
+    # A local lint config may add to the kit's, never replace it.
+    (plugin / ".ruff.toml").write_text("line-length = 200\n")
+    (plugin / "tool.py").write_text("x = 1\n")
+    code, out = validate(plugin, "--only", "ruff")
+    ok &= report(
+        "a .ruff.toml that does not extend the kit's config fails",
+        code != 0 and "must extend the kit's config" in out,
+        summary(out),
+    )
+    (plugin / ".ruff.toml").unlink()
+    (plugin / "tool.py").unlink()
+    # Only an "extends" list that names the kit's config counts; the name
+    # elsewhere in the text (another key, a comment, a string) does not.
+    extend = "must extend the kit's config"
+    for name, text, expected in (
+        ("has no extends", '{"rules": {}}\n', extend),
+        (
+            "names the kit's config in ignorePatterns",
+            '{"extends": [], "ignorePatterns": ["../../.oxlintrc.json"]}\n',
+            extend,
+        ),
+        ("names it only in a comment", '{\n  // "extends": ["../../.oxlintrc.json"],\n  "rules": {}\n}\n', extend),
+        ("has extends as a string", '{"extends": "../../.oxlintrc.json"}\n', extend),
+        ("is not a JSON object", '["../../.oxlintrc.json"]\n', extend),
+        ("is not JSON", '{"extends": ["../../.oxlintrc.json"]\n', "oxlintrc.json is not JSON"),
+        (
+            "extends it, with comments and trailing commas",
+            '// Plugin rules.\n{\n  "extends": ["../../.oxlintrc.json",],\n  /* why */ "rules": {"no-console": "off",},\n}\n',
+            None,
+        ),
+    ):
+        (lint / "oxlintrc.json").write_text(text)
+        code, out = validate(plugin, "--only", "oxlint")
+        passed = code == 0 and "PASS  oxlint" in out if expected is None else code != 0 and expected in out
+        ok &= report(
+            f"a tests/lint/oxlintrc.json that {name} {'passes' if expected is None else 'fails'}", passed, summary(out)
+        )
+    (lint / "oxlintrc.json").unlink()
+
     # A missing pinned tool is a failure that says what to do.
     empty = Path(tempfile.mkdtemp(prefix="foamy-kit-nomise-"))
+    clean_path = harness.hostenv.isolated_path()
     for tool in ("bash", "python3", "git", "dirname", "readlink"):
-        (empty / tool).symlink_to(shutil.which(tool))
+        target = sys.executable if tool == "python3" else shutil.which(tool, path=clean_path)
+        (empty / tool).symlink_to(target)
     env = dict(os.environ, PATH=str(empty))
     code, out = validate(plugin, "--only", "oxlint", env=env)
     ok &= report(
         "a missing pinned tool fails and says to run mise install", code != 0 and "mise install" in out, summary(out)
     )
+    # A tool on PATH at another version (a system package) is no stand-in.
+    (empty / "oxlint").write_text('#!/bin/sh\necho "Version: 0.0.1"\n')
+    (empty / "oxlint").chmod(0o755)
+    code, out = validate(plugin, "--only", "oxlint", env=env)
+    ok &= report(
+        "a pinned tool at another version fails and says to run mise install",
+        code != 0 and "mise.toml pins oxlint" in out and "run `mise install`" in out,
+        summary(out),
+    )
+    # A linter that ends without its JSON report (killed, out of memory)
+    # fails with its exit code, as qmllint does.
+    pins = tomllib.loads((KIT_ROOT / "mise.toml").read_text())["tools"]
+    (plugin / "probe.py").write_text("x = 1\n")
+    (plugin / "probe.sh").write_text("#!/bin/bash\necho ok\n")
+    for tool, label in (("oxlint", "oxlint"), ("ruff", "ruff check"), ("shellcheck", "shellcheck")):
+        version = next(v for k, v in pins.items() if k.rsplit("/", 1)[-1] == tool)
+        (empty / tool).unlink(missing_ok=True)
+        (empty / tool).write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "{tool} {version}" && exit 0\nexit 9\n')
+        (empty / tool).chmod(0o755)
+        code, out = validate(plugin, "--only", tool, env=env)
+        ok &= report(
+            f"{label} with no JSON report fails with its exit code",
+            code != 0 and f"{label} produced no JSON report (exit 9)" in out,
+            summary(out),
+        )
+    (plugin / "probe.py").unlink()
+    (plugin / "probe.sh").unlink()
     shutil.rmtree(empty, ignore_errors=True)
 
     # The suite hook, and --ci.
@@ -192,6 +275,16 @@ def main():
         summary(out),
     )
     ok &= report("--ci with FOAMY_KIT runs the design lint", "PASS  design-lint" in out, summary(out))
+    code, out = validate(plugin, "--only", "oxlnt")
+    ok &= report(
+        "a misspelt check name fails instead of running nothing",
+        code != 0 and "unknown check(s): oxlnt" in out,
+        summary(out),
+    )
+    code, out = validate(plugin, "--fast", "--only", "suite")
+    ok &= report(
+        "--fast reaches the suite", code == 0 and "suite args: --fast; FOAMY_VALIDATE=fast" in out, summary(out)
+    )
     code, out = validate(plugin, "--ci", "--only", "design-lint", kit=None)
     ok &= report(
         "--ci without FOAMY_KIT skips the design lint and says why",
@@ -207,6 +300,34 @@ def main():
     (plugin / "tests/suite.sh").write_text("#!/bin/bash\nexit 3\n")
     code, out = validate(plugin, "--ci", "--only", "suite")
     ok &= report("a failing suite fails validate", code != 0 and "exit 3" in out, summary(out))
+
+    # A qmllint that leaves no readable report: the failure names its exit
+    # code and why the report could not be read (a full disk looks the same).
+    fake = Path(tempfile.mkdtemp(prefix="foamy-kit-fakeqt-"))
+    (fake / "bin").mkdir()
+    (fake / "shell/Commons").mkdir(parents=True)
+    qt_env = dict(
+        os.environ, FOAMY_QT_BIN=str(fake / "bin"), FOAMY_HOST_46=str(fake / "shell"), OMARCHY_PATH=str(fake / "absent")
+    )
+    qt_env.pop("FOAMY_HOST_45", None)
+    qt_env.pop("OMARCHY_TEST_ROOT", None)
+    for name, script, expected in (
+        ("no report", "#!/bin/sh\nexit 5\n", ("exit 5", "No such file or directory")),
+        (
+            "a report that is not JSON",
+            '#!/bin/sh\nwhile [ "$1" != --json ]; do shift; done\necho broken >"$2"\nexit 0\n',
+            ("exit 0", "Expecting value"),
+        ),
+    ):
+        (fake / "bin/qmllint").write_text(script)
+        (fake / "bin/qmllint").chmod(0o755)
+        code, out = validate(plugin, "--only", "qmllint", env=qt_env)
+        ok &= report(
+            f"qmllint with {name} fails with its exit code and the read error",
+            code != 0 and "qmllint wrote no JSON report" in out and all(part in out for part in expected),
+            summary(out),
+        )
+    shutil.rmtree(fake, ignore_errors=True)
 
     # qmllint on the host: the real imports, unused imports are errors.
     if os.access("/usr/lib/qt6/bin/qmllint", os.X_OK) and Path("/usr/share/omarchy/shell/Commons").is_dir():

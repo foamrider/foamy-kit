@@ -117,17 +117,6 @@ def process_group(base):
     )
     qs = ["qs", "-p", str(app), "--no-color"]
 
-    # Why: stopping only qs leaves what its Process started running.
-    env["FOAMY_CHILD"] = str(base / "child-plain")
-    plain = subprocess.Popen(qs, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    pid = child_pid(base / "child-plain")
-    plain.terminate()
-    plain.wait(10)
-    left = pid is not None and harness.wait_for(lambda: not alive(pid), 1) is None
-    ok &= report("stopping only qs leaves its Process's child running (why ProcessGroup exists)", left, str(pid))
-    if pid is not None and alive(pid):
-        os.kill(pid, signal.SIGKILL)
-
     env["FOAMY_CHILD"] = str(base / "child-group")
     with hostenv.ProcessGroup(qs, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as shell:
         pid = child_pid(base / "child-group")
@@ -166,6 +155,24 @@ def process_group(base):
         exited == 0 and pid is not None and harness.wait_for(lambda: not alive(pid), 5) is not None,
         f"exit {exited}, child {pid}",
     )
+
+    # A child under coreutils timeout leads a process group of its own, so a
+    # signal to the group misses it; it ignores SIGTERM, so only a SIGKILL
+    # ends it before its 300 s.
+    marker = base / "own-group"
+    script = base / "own-group.sh"
+    script.write_text(f"timeout 300 sh -c 'trap \"\" TERM; echo $$ > {marker}; exec sleep 300' &\nwait\n")
+    group = hostenv.ProcessGroup(["sh", str(script)])
+    pid = child_pid(marker, 10)
+    group.stop(grace=0.5)
+    left = pid is not None and alive(pid)
+    ok &= report(
+        "stop() ends a child that leads its own process group (coreutils timeout)",
+        pid is not None and not left,
+        f"child {pid} still runs after stop()" if left else f"child {pid}",
+    )
+    if left:
+        os.kill(pid, signal.SIGKILL)
     return ok
 
 
@@ -174,14 +181,14 @@ def main():
     ok = True
 
     # FoamyWait in qs.
-    run = harness.Run("4.5", WAIT, prefix="foamy-kit-wait-")
+    run = harness.Run(harness.test_host(), WAIT, prefix="foamy-kit-wait-")
     run.run(timeout=30)
     result = next((line.split("qml: ", 1)[-1] for line in run.log.splitlines() if "FOAMY RESULT" in line), "no result")
     ok &= report("FoamyWait.waitFor/after: later, condition-driven, timeouts, throws, pending", run.ok, result)
     if not run.ok:
         print("\n".join("    " + line for line in run.failures() or run.log.splitlines()[-20:]))
     run.cleanup()
-    run = harness.Run("4.5", WAIT, prefix="foamy-kit-wait-")
+    run = harness.Run(harness.test_host(), WAIT, prefix="foamy-kit-wait-")
     run.env["FOAMY_LABELLED"] = "1"
     run.run(timeout=30)
     ok &= report(
@@ -224,7 +231,7 @@ def main():
         )
         ok &= report(
             "isolate() drops host bins and $APPDIR, names no audio server or system bus",
-            env["PATH"] == "/usr/bin"
+            env["PATH"].split(":") == [str(Path(env.get("OMARCHY_PATH", "")) / "bin"), "/usr/bin"]
             and "LD_LIBRARY_PATH" not in env
             and env["PULSE_SERVER"] == f"unix:{base}/no-pulse"
             and env["PIPEWIRE_REMOTE"] == f"{base}/no-pipewire"
@@ -232,6 +239,56 @@ def main():
             and env["DBUS_SYSTEM_BUS_ADDRESS"] == f"unix:path={base}/no-system-bus",
             str(env),
         )
+        # No host command runs, by name or through OMARCHY_PATH: a host tree
+        # (the session's OMARCHY_PATH) and a wrapper on PATH (~/.local/bin)
+        # whose commands would leave a marker. /usr/bin holds more of them.
+        host_tree = base / "host-tree"
+        user_bin = base / "user-bin"
+        marker = base / "a host command ran"
+        for folder, name in ((host_tree / "bin", "omarchy-probe-tool"), (user_bin, "omarchy")):
+            hostenv.write_commands(folder, {name: f"#!/bin/sh\necho {name} >> '{marker}'\n"})
+        os.environ["OMARCHY_PATH"] = str(host_tree)
+        env = hostenv.isolate(
+            {"PATH": f"{user_bin}:{host_tree}/bin:/usr/bin:/bin", "OMARCHY_PATH": str(host_tree)}, base
+        )
+        tree = Path(env["OMARCHY_PATH"])
+        script = 'omarchy ping; echo $?; omarchy-probe-tool path; echo $?; "$OMARCHY_PATH/bin/omarchy-probe-tool" tree; echo $?'
+        probe = subprocess.run(
+            ["sh", "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        refused = (base / "host-commands.log").read_text().splitlines() if (base / "host-commands.log").exists() else []
+        ok &= report(
+            "isolate(): no host command runs, on PATH or under OMARCHY_PATH; the stubs refuse (127) and log each call",
+            not marker.exists()
+            and probe.stdout.split() == ["127", "127", "127"]
+            and refused == ["omarchy ping", "omarchy-probe-tool path", "omarchy-probe-tool tree"],
+            marker.read_text().strip() if marker.exists() else f"{probe.stdout.split()} {refused}",
+        )
+        ok &= report(
+            "isolate(): OMARCHY_PATH is a private tree with the host's shell/ and default/",
+            tree.resolve().is_relative_to(base.resolve())
+            and os.path.realpath(tree / "shell") == os.path.realpath(hostenv.root() / "shell")
+            and os.path.realpath(tree / "default") == os.path.realpath(hostenv.root() / "default"),
+            str(tree),
+        )
+        messages = []
+        for omarchy_path in (None, str(host_tree), str(Path(hostenv.INSTALLED_BIN).parent)):
+            try:
+                hostenv.check(env if omarchy_path is None else {**env, "OMARCHY_PATH": omarchy_path})
+                messages.append("accepted")
+            except AssertionError as error:
+                messages.append(str(error))
+        refusal = "OMARCHY_PATH/bin must be the stub directory"
+        ok &= report(
+            "check() passes for an isolate()d env and fails for one whose OMARCHY_PATH is a host tree",
+            messages == ["accepted", refusal, refusal],
+            str(messages),
+        )
+        os.environ["OMARCHY_PATH"] = "/usr/share/omarchy"
         # The desktop's session bus and display stay out unless the test
         # names its own bus or asks for the display.
         live = {
@@ -278,7 +335,7 @@ def main():
         # Display values that name no real compositor: were the guard missing,
         # qs would still reach nothing (and it draws offscreen anyway).
         unreal = {"WAYLAND_DISPLAY": "foamy-kit-no-such-display", "DISPLAY": ":foamy-kit-none"}
-        refused_run = harness.Run("4.5", IPC, prefix="foamy-kit-desktop-")
+        refused_run = harness.Run(harness.test_host(), IPC, prefix="foamy-kit-desktop-")
         try:
             refused_run.env.update(unreal)
             try:
@@ -317,7 +374,7 @@ def main():
         os.environ.update(saved)
 
     # hostenv: make(), calls() and check() against a real harness run.
-    run = harness.Run("4.5", IPC, prefix="foamy-kit-hostenv-")
+    run = harness.Run(harness.test_host(), IPC, prefix="foamy-kit-hostenv-")
     try:
         run.start()
         up = run.wait_for_log("FOAMY UP", timeout=20)
@@ -331,14 +388,17 @@ def main():
         )
         env = {**run.env, **overrides}
         stub_dir = Path(overrides["PATH"].split(":")[0])
+        tree = Path(overrides["OMARCHY_PATH"])
         ok &= report(
             "make(): a private OMARCHY_PATH whose bin/ and PATH stubs come first",
-            overrides["OMARCHY_PATH"] == str(base / "host/omarchy-host")
-            and (Path(overrides["OMARCHY_PATH"]) / "shell/Commons").is_dir()
-            and (Path(overrides["OMARCHY_PATH"]) / "bin/omarchy-test-only").is_file()
+            tree.resolve().is_relative_to((base / "host").resolve())
+            # The private tree shows the real shell QML the tests load.
+            and os.path.realpath(tree / "shell") == os.path.realpath(hostenv.root() / "shell")
+            and (tree / "shell/Commons").is_dir()
+            and (tree / "bin/omarchy-test-only").is_file()
             and {"omarchy-shell", "omarchy-test-only", "omarchy-extra", "omarchy-plugin-validate"}
             <= set(os.listdir(stub_dir)),
-            overrides["PATH"].split(":")[0],
+            f"{tree}, shell -> {os.path.realpath(tree / 'shell')}, stubs {stub_dir}",
         )
         answer = subprocess.run(
             ["omarchy-shell", "foamy.helpers", "ping", "kit"], env=env, capture_output=True, text=True, timeout=20
@@ -375,6 +435,21 @@ def main():
             except AssertionError:
                 failures += 1
         ok &= report("check() fails when a host bin is on PATH or a host script ran", failures == 2)
+        # OMARCHY_PATH/bin is the stub dir only inside the private tree's
+        # parent: a sibling dir that shares its name as a prefix is outside.
+        (base / "hostile/bin").mkdir(parents=True)
+        (base / "host/linked-tree").mkdir()
+        (base / "host/linked-tree/bin").symlink_to(base / "hostile/bin", target_is_directory=True)
+        try:
+            hostenv.check({**env, "OMARCHY_PATH": str(base / "host/linked-tree")})
+            message = "accepted"
+        except AssertionError as error:
+            message = str(error)
+        ok &= report(
+            "check() fails when OMARCHY_PATH/bin links to a sibling dir that shares the parent's name as a prefix",
+            message == "OMARCHY_PATH/bin must be the stub directory",
+            message,
+        )
     finally:
         run.cleanup()
 

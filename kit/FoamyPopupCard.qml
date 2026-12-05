@@ -4,7 +4,7 @@ import qs.Ui
 
 // The foamy xdg-popup card (menus, hover cards): the host's qs.Ui.PopupCard
 // with the foamy radius and border applied from outside, the same way
-// FoamyPopup wraps KeyboardPanel. 4.5 places it by bar.barSizeFor/barSize,
+// FoamyPopup wraps KeyboardPanel. The host places it by bar.barSizeFor/barSize,
 // grows it from 0.97 and mirrors it in RTL.
 //
 // API (everything PopupCard has: anchorItem, bar, owner, open, centerOnBar,
@@ -39,8 +39,9 @@ PopupCard {
   borderSpec: FoamyStyle.popupBorderSpec
   padding: FoamyStyle.menuPadding
   contentWidth: fittedContentWidth(FoamyStyle.menuWidth)
-  // An open FoamyMenu may ask for room below its button (foamyMenuReserve):
-  // the card grows while it is open instead of the menu scrolling.
+  // An open FoamyMenu may ask for room below its button (foamyMenuReserve)
+  // when it fits neither below nor above it: the card grows while it is
+  // open (FoamyMenu.maxGrowHeight of menu at most; past it the menu scrolls).
   contentHeight: fittedContentHeight(Math.max(bodyImplicitHeight, bodyLoader.foamyMenuReserve), maxHeight)
 
   onOpenChanged: if (open && body)

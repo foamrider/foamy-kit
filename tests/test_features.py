@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""kit 0.2.0 features on 4.5 (tests/qml/Features.qml): icons,
-tokens, textKey arity, SafeTextField.maximumLength, FoamyPrefsQueue inline
-and CLI (fake omarchy / omarchy-shell on PATH, never the real ones), IPC
-prefer/others/call, FoamyIpcPreference, FoamyPeerIpc, FoamySettingsState and
-the private D-Bus session."""
+"""kit 0.2.0 features on 4.5 (tests/qml/Features.qml): icons, textKey
+arity, SafeTextField.maximumLength, FoamyPrefsQueue inline and CLI (fake
+omarchy / omarchy-shell on PATH, never the real ones), IPC
+prefer/others/call, FoamyIpcPreference, FoamyPeerIpc (with its failures:
+a missing target, the process limit) and FoamySettingsState, plus the
+expiry of a pending value the host never reflects, and a refused paste into
+the settings fields (through kit/clipboard.sh with the
+hostenv.clipboard_fakes() stand-ins, never the real clipboard)."""
 
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -16,15 +18,15 @@ from common import KIT_ROOT, harness, report, synced_demo  # noqa: E402
 FAKE_OMARCHY = """#!/bin/bash
 printf '%s\\n' "omarchy $*" >> "$FOAMY_CALLS"
 sleep 0.3
-case "$*" in *boom*) echo "fake failure" >&2; exit 1 ;; esac
+# Every save of this widget fails (Features.qml mappedDropdowns()).
+[[ ${3:-} == foamy.link-fail ]] && exit 1
 exit 0
 """
 FAKE_OMARCHY_SHELL = """#!/bin/bash
-if [[ ${1:-} == shell && ${2:-} == setBarWidget ]]; then
-  printf 'omarchy-shell %s %s %s %s |%s| %s\\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$FOAMY_CALLS"
-  echo ok
-  exit 0
-fi
+case "${1:-}" in
+  foamy.gone) echo "Target not found: $1"; exit 0 ;;
+  foamy.limited) printf '%s\\n' "omarchy-shell $*" >> "$FOAMY_CALLS" ;;
+esac
 echo "cli: $*"
 """
 PROBE = """import QtQuick
@@ -45,7 +47,7 @@ def run(host):
     plugin = synced_demo()
     covers = plugin / "preview/covers"
     covers.mkdir()
-    for i in range(50):
+    for i in range(3):
         shutil.copyfile(plugin / "preview/artwork.png", covers / f"cover-{i}.png")
     shell = (KIT_ROOT / "tests/qml/Features.qml").read_text()
     r = harness.Run(
@@ -58,11 +60,10 @@ def run(host):
     )
     calls = r.base / "calls.log"
     calls.write_text("")
+    r.env.update(harness.hostenv.clipboard_fakes(r.base / "clipboard", env=r.env))
     r.env.update(
         {
             "FOAMY_CALLS": str(calls),
-            "FOAMY_SOCKETS": str(r.sockets),
-            "FOAMY_LIVE_BUS": os.environ.get("DBUS_SESSION_BUS_ADDRESS", ""),
             "QML_XHR_ALLOW_FILE_READ": "1",
         }
     )

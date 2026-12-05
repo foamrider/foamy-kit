@@ -13,7 +13,8 @@ alone, and never drop alpha before comparing: a transparent corner and an
 opaque one are different pictures.
 
 Exit status: 0 identical, 1 different (or sizes differ, or a file is
-missing on one side), 2 unreadable input. Standard library only.
+missing on one side), 2 unreadable input (also a picture larger than 4096
+x 4096 RGBA). Standard library only.
 """
 
 import argparse
@@ -22,6 +23,47 @@ import sys
 import zlib
 from pathlib import Path
 
+# The most image data read_png() inflates: the rows of a 4096 x 4096 RGBA
+# picture. The kit's largest render, a 1920x1080 screen at scale 2, is 3840
+# x 2160. A header that declares more is refused before anything inflates.
+_MAX_IMAGE_DATA = 4096 * (4096 * 4 + 1)
+
+
+def image_data(path, data, height, stride):
+    """The inflated IDAT data of a PNG's bytes: exactly `height` rows of
+    `stride` bytes and a filter byte each. Raises ValueError when the rows
+    are more than _MAX_IMAGE_DATA, a chunk runs past the end of the file,
+    or the data is short, runs on past the rows or its stream does not end."""
+    need = height * (stride + 1)
+    if need > _MAX_IMAGE_DATA:
+        size = f"{height} rows of {stride} bytes"
+        raise ValueError(f"{path}: the picture is larger than compare.py reads (4096 x 4096 RGBA): {size}")
+    offset, chunks = 8, b""
+    while offset < len(data):
+        if offset + 8 > len(data):
+            raise ValueError(f"{path}: truncated chunk at byte {offset}")
+        length = struct.unpack(">I", data[offset : offset + 4])[0]
+        if offset + 12 + length > len(data):
+            raise ValueError(f"{path}: truncated chunk at byte {offset}")
+        kind = data[offset + 4 : offset + 8]
+        if kind == b"IEND":
+            # The picture ends here; decoders ignore bytes after it.
+            break
+        if kind == b"IDAT":
+            chunks += data[offset + 8 : offset + 8 + length]
+        offset += 12 + length
+    # At most one byte past the rows: a few KiB of zlib data can inflate to
+    # gigabytes. A whole stream is read to its end, so its checksum is checked.
+    inflater = zlib.decompressobj()
+    raw = inflater.decompress(chunks, need + 1)
+    if len(raw) > need:
+        raise ValueError(f"{path}: image data is longer than its {height} rows ({need} bytes)")
+    if len(raw) < need:
+        raise ValueError(f"{path}: image data is {len(raw)} bytes, {height} rows need {need}")
+    if not inflater.eof:
+        raise ValueError(f"{path}: image data is truncated: its zlib stream does not end")
+    return raw
+
 
 def read_png(path):
     """(width, height, rows) for an 8-bit RGB/RGBA/grey/grey-alpha PNG; rows
@@ -29,22 +71,20 @@ def read_png(path):
     data = Path(path).read_bytes()
     if data[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"{path}: not a PNG")
+    if len(data) < 29:
+        raise ValueError(f"{path}: truncated PNG header")
     width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
     if depth != 8 or interlace != 0 or colour not in (0, 2, 4, 6):
         raise ValueError(f"{path}: only 8-bit non-interlaced grey/RGB(A) PNGs are supported")
     channels = {0: 1, 2: 3, 4: 2, 6: 4}[colour]
-    offset, chunks = 8, b""
-    while offset < len(data):
-        length = struct.unpack(">I", data[offset : offset + 4])[0]
-        if data[offset + 4 : offset + 8] == b"IDAT":
-            chunks += data[offset + 8 : offset + 8 + length]
-        offset += 12 + length
-    raw = zlib.decompress(chunks)
     stride = width * channels
+    raw = image_data(path, data, height, stride)
     rows, previous = [], bytearray(stride)
     for row in range(height):
         start = row * (stride + 1)
         kind, line = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        if kind > 4:
+            raise ValueError(f"{path}: row {row} has unknown filter type {kind}")
         for i in range(stride):
             left = line[i - channels] if i >= channels else 0
             up = previous[i]

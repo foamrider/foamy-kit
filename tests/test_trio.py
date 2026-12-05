@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """render.py --trio on a throwaway git repo: `dev` holds a pre-kit popup (the
 old KeyboardPanel fork, bare Color), the working tree the kit demo. Before
-renders from `git archive dev` (the repo is not touched) on 4.5; a clipped
-pre-kit fork, a dev tree that won't render and a missing ref are labelled."""
+renders from `git archive dev` (the repo is not touched) on the installed
+shell; a clipped pre-kit fork, a dev tree that won't render and a missing ref
+are labelled."""
 
+import contextlib
+import io
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import FIXTURES, KIT_ROOT, foamykit, report  # noqa: E402
+from common import FIXTURES, KIT_ROOT, foamykit, read_png, report  # noqa: E402
 
 sys.path.insert(0, str(KIT_ROOT / "preview"))
 import harness  # noqa: E402
@@ -28,8 +33,8 @@ Item {
   property var previewStates: ["devices", "settings"]
   property string previewState: "devices"
   readonly property Item popup: popup
-  Component.onCompleted: if (Quickshell.env("FOAMY_HOST") === "4.5" && Quickshell.env("FOAMY_DEV_FAIL_45") === "1")
-    console.log("FOAMY FAIL this dev tree does not render on 4.5")
+  Component.onCompleted: if (Quickshell.env("FOAMY_DEV_FAIL") === "1")
+    console.log("FOAMY FAIL this dev tree does not render on " + Quickshell.env("FOAMY_HOST"))
   Dev.OldPopup {
     id: popup
     anchorItem: preview.anchorItem
@@ -49,7 +54,7 @@ def git(repo, *args):
     ).stdout
 
 
-def make_repo(base, fail_on_45=False):
+def make_repo(base, fail=False):
     repo = base / "foamy-kit-demo"
     shutil.copytree(FIXTURES / "demo-plugin", repo)
     git(repo, "init", "-q", "-b", "dev")
@@ -59,7 +64,7 @@ def make_repo(base, fail_on_45=False):
     shutil.copyfile(KIT_ROOT / "tests/fixtures/old-monitor/DevPanelBody.qml", repo / "DevPanelBody.qml")
     with (repo / "qmldir").open("a") as qmldir:
         qmldir.write("OldPopup 1.0 OldPopup.qml\nDevPanelBody 1.0 DevPanelBody.qml\n")
-    text = DEV_PREVIEW.replace('Quickshell.env("FOAMY_DEV_FAIL_45") === "1"', "true" if fail_on_45 else "false")
+    text = DEV_PREVIEW.replace('Quickshell.env("FOAMY_DEV_FAIL") === "1"', "true" if fail else "false")
     (repo / "preview/Preview.qml").write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "dev")
@@ -76,7 +81,8 @@ def make_repo(base, fail_on_45=False):
 def main():
     harness.install_signal_cleanup()
     ok = True
-    hosts = ["4.5"]
+    hosts = harness.available_hosts(what="trio")
+    before = harness.resolve_host(harness.INSTALLED)[0]
     base = Path(tempfile.mkdtemp(prefix="foamy-kit-trio-test-"))
     try:
         repo = make_repo(base / "a")
@@ -85,8 +91,11 @@ def main():
         out = base / "out"
         lines, label = render.trio(repo, out, dev_ref="dev", url_prefix="https://example.invalid/assets")
         names = sorted(p.name for p in out.glob("*.png"))
-        expected = "Before (dev, 4.5 host; popup fork clipped)"
-        ok &= report("a pre-kit fork clipped on 4.5 is shown as it is, labelled", label == expected, label)
+        # The pre-kit fork takes the bar window for the strip: clipped in 4.5's
+        # full-screen window, placed right in 4.6's strip window.
+        clipped = harness.BAR_WINDOW[before] == "screen"
+        expected = f"Before (dev, {before} host{'; popup fork clipped' if clipped else ''})"
+        ok &= report(f"the pre-kit fork on {before} is shown as it is, labelled", label == expected, label)
         for view in ("devices", "settings"):
             ok &= report(
                 f"trio {view}: before, after {', after '.join(hosts)}",
@@ -102,16 +111,13 @@ def main():
             "trio.md is a PR table with prefixed image URLs, one After column per host",
             table.startswith(header + "\n" + "|---" * (2 + len(hosts)) + "|\n")
             and "![devices before](https://example.invalid/assets/devices-before.png)" in table
-            and "| empty | — |" in table
-            and "4.0.6" not in table,
+            and "| empty | — |" in table,
             table.splitlines()[0] if table else table,
         )
         ok &= report(
             "the plugin repo is untouched (no worktree, clean tree)",
             git(repo, "status", "--porcelain") == status and git(repo, "worktree", "list") == worktrees,
         )
-        from common import read_png
-
         width, height, _ = read_png(out / "devices-before.png")
         ok &= report("the dev fork's card is captured", (width, height) == (400, 160), f"{width}x{height}")
         _, _, px = read_png(out / "devices-before.png")
@@ -121,24 +127,47 @@ def main():
             str(px(200, 80)),
         )
 
-        repo = make_repo(base / "b", fail_on_45=True)
+        repo = make_repo(base / "b", fail=True)
         out = base / "out-b"
-        lines, label = render.trio(repo, out, dev_ref="dev", states=["devices"])
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            lines, label = render.trio(repo, out, dev_ref="dev", states=["devices"])
         ok &= report(
-            "dev that won't render on 4.5 is labelled, After still renders",
+            f"dev that won't render on {before} is labelled, After still renders",
             label == "Before (dev did not render)"
             and not (out / "devices-before.png").exists()
-            and (out / "devices-after-4.5.png").is_file()
+            and (out / f"devices-after-{hosts[0]}.png").is_file()
             and "| devices | — |" in lines[2],
             label,
+        )
+        # The failed render names its log; the trio's work dir is gone by
+        # then, so the log must be in the output dir.
+        logged = re.search(r"log at (\S+)", errors.getvalue())
+        log = Path(logged.group(1)) if logged else None
+        ok &= report(
+            "the failed Before render's log path is in the output dir and still readable",
+            log is not None
+            and log.parent == out
+            and log.is_file()
+            and f"this dev tree does not render on {before}" in log.read_text(),
+            errors.getvalue().strip()[-300:],
         )
 
         lines, label = render.trio(repo, base / "out-c", dev_ref="no-such-ref", states=["devices"])
         ok &= report(
             "a missing dev ref still renders After, labelled",
-            "not found" in label and (base / "out-c/devices-after-4.5.png").is_file() and "| devices | — |" in lines[2],
+            "not found" in label
+            and (base / f"out-c/devices-after-{hosts[0]}.png").is_file()
+            and "| devices | — |" in lines[2],
             label,
         )
+        # render.py names its work dirs after this process; this test's own
+        # base dir does not match.
+        temp = Path(tempfile.gettempdir())
+        left = [p.name for prefix in ("trio", "dev") for p in temp.glob(f"foamy-kit-{prefix}-{os.getpid()}-*")]
+        ok &= report("the trio's temp dirs are removed", not left, ", ".join(left))
+        for name in left:
+            shutil.rmtree(temp / name, ignore_errors=True)
         alive = [
             pid
             for pid in harness.STARTED

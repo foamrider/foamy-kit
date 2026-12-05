@@ -3,8 +3,8 @@ import QtQuick
 
 // Once-per-shell coordination for one plugin.
 //
-// 4.5 draws one bar per monitor, so a bar widget's Panel.qml runs once per
-// screen. This singleton lives in the plugin's kit/ directory (registered in
+// Omarchy (4.5 and 4.6) draws one bar per monitor, so a bar widget's
+// Panel.qml runs once per screen. This singleton lives in the plugin's kit/ directory (registered in
 // kit/qmldir), and a qmldir singleton is created once per QML engine: every
 // bar instance of this plugin sees the same object, and other plugins have
 // their own copy. Instances join a named scope through FoamyMember; the first

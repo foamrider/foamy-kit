@@ -1,6 +1,1677 @@
 # Changelog
 
-## Unreleased
+## 0.18.1 — 2026-12-05
+
+- Busy buttons and spinning toolbar actions show the shared refresh glyph and restore their action icon when work finishes. Use `FoamyBusyIcon` for standalone indicators.
+
+## 0.18.0 — 2026-12-05
+
+### Added
+- Omarchy 4.6 support in the harness and preview (`preview/harness.py`,
+  `render.py`, `ScreenSim`). The known hosts are `"4.5"` and `"4.6"`, and
+  `harness.INSTALLED` (`--host installed`, the default) selects the
+  installed shell. The installed release comes from pacman's record of the
+  `omarchy` package, never from `/usr/share/omarchy/version`: 4.6.0-1 leaves
+  that file at `4.0.0.alpha`. A missing record or an unknown release is an
+  error. `FOAMY_HOST_46` points at a 4.6 shell, as `FOAMY_HOST_45` does for
+  4.5. `harness.available_hosts()` returns the installed release plus each
+  release whose variable is set. An invalid configured fixture fails discovery.
+  For a single configured tree, including an extracted `OMARCHY_TEST_ROOT`,
+  pass `harness.test_host()` to `Run`.
+- On 4.6 the simulated bar window is the strip alone (1920x34 on a top or
+  bottom bar, 34x1080 on a side bar), as 4.6's `Bar.qml` maps it.
+  `sim.anchor` lives in that window, and `sim.barOrigin` gives the window's
+  place on the screen. `FOAMY_BAR_WINDOW` (`strip` or `screen`) tells QML
+  which shape the run has. On 4.5 the window still spans the screen. The
+  preview places a PopupCard's card copy through `barOrigin`, so on a bottom
+  or right bar the card lands next to the strip.
+- `MockBar` inherits the selected package's `PluginBarApi`. Feature probes
+  see `centerSectionRevealHeld` on 4.5 and `barHidden` and `sessionLocked` on 4.6.
+
+### Fixed
+- On a 4.6 install, the harness labelled every run "4.5"
+  (`available_hosts()` returned `['4.5']`, and `FOAMY_HOST` was `4.5`), and it
+  simulated 4.5's full-screen bar window.
+  - Before: `tests/test_geometry.py` on 4.6 had 32 failures, among them
+    `4.6/bottom/card/facade bar window 1920x1080 expected 1920x34` and
+    `PopupCard above the bottom strip: bottom 1047`.
+  - Before: on a fake 4.6 root, `test_harness.py`'s host checks failed:
+    `available` was `['4.5']`.
+  - Before the `PreviewShell` change, with the 4.6 strip window, the demo's
+    menu card was copied to `1393,-117` on a bottom bar and to `-231,794` on
+    a right bar, off the screen.
+  - After: these checks pass, and the cards land at `1393,929` and
+    `1655,794`, next to the bar button. `test_geometry.py`,
+    `test_preview.py` and `test_trio.py` also pass on an extracted 4.5.0-3
+    shell (`FOAMY_HOST_45`).
+  - To check the tests can fail, the change set `barOrigin` to `(0, 0)`.
+    `bar button inside its bar window at 1497.6,1052` then failed for each
+    bottom and right case.
+
+### Compatibility
+- A literal `Run("4.5")` still works. When the installed shell is 4.6 and
+  there is no 4.5 shell, the run uses 4.6, is labelled `4.6` (`run.host_name`,
+  `FOAMY_HOST`), and says so on stderr. To migrate, loop over
+  `harness.available_hosts()`, or pass `harness.INSTALLED`. To test real
+  4.5, set `FOAMY_HOST_45` to an extracted 4.5 shell.
+- `render.py --host 4.5` and `Run(…, strict=True)` use exactly 4.5, or fail.
+- The harness never labels a run with a release it does not run:
+  - When `FOAMY_HOST_45` names the installed 4.6 shell (its path, a symlink,
+    a bind mount or a copy, as foamy-clock's `runtime.py` sets it), the
+    harness ignores it with a note.
+  - When an extracted package's `.PKGINFO` names another release, the
+    harness refuses the variable.
+  - When the tree's `Bar.qml` draws the other bar window shape, the harness
+    refuses the variable.
+- `ScreenSim.anchor` on 4.6 is in the strip window's coordinates. A test
+  that maps it to the screen adds `sim.barOrigin`.
+- Kit QML: only comments changed (`FoamyPopup`, `FoamyPopupCard`,
+  `FoamyShared`).
+
+## 0.17.3 — 2026-12-04
+
+### Fixed
+- SafeTextField and SafeTextArea still let Qt paste the primary selection
+  itself, outside `clipboard.sh`. Qt reads the whole selection on the UI
+  thread, with no size limit, when a middle release reaches an editable
+  TextArea that is not selecting with the left button
+  (`QQuickTextControlPrivate::mouseReleaseEvent`, Qt 6.12). The fields'
+  middle-click area takes a plain middle click, but the editor still got the
+  release while it held the pointer for another button. For example: left
+  pressed in the field, middle pressed outside it, left released, then
+  middle released; or middle pressed outside it, left pressed and released
+  in the field, then middle released. A right, back or forward button held
+  on the field gives the editor the pointer in the same way. A masked field was not open to this: its editor
+  is read-only.
+
+  The editor is now read-only when such a middle release reaches it. The
+  TextArea's `released` signal comes before Qt's own handling of the
+  release, and Qt pastes only into an editable editor. Right after, the
+  field makes the editor editable again, scrolls the view back to where it
+  was, puts the cursor where the editor was last pressed and pastes through
+  `clipboard.sh`, as a middle click does. A key that arrives before that is
+  typed there too, and no window shortcut takes it; this holds also for a
+  key that Qt delivers with no shortcut override before it (after the first
+  key of a multi-key shortcut, or sent by an input method). A mouse press
+  on the field that arrives before that is the newer gesture: the editor
+  edits again at once, the caret goes where that press puts it (the view
+  is back in its place as soon as the editor is read-only, so the press
+  lands on the character shown there), and the release pastes nothing; a
+  plain middle click then pastes at its own place. The paste is also dropped when `cancelPaste()` is
+  called or the field is cleared, hidden, disabled or loses the focus
+  first; the field never takes the focus back for it, and an editor that
+  did not have the focus at the release does not paste when the focus comes
+  back. It is also dropped when the text changes first (a caller loads
+  another draft, also from a handler that runs while the editor changes
+  between read-only and editable): the new text, and the caret or selection
+  set in it, stay as they are, and so does its view. Before the editor is
+  made read-only, a text that an input method is composing ends as it does
+  for a click elsewhere in the text: the input method commits it, or Qt
+  drops it (Wayland `text-input-v3` has no commit from the client). The
+  input method's own handling of a click in the composed text does not run
+  for this release.
+
+  A middle release that only ends a left-button selection is left to Qt, as
+  before: Qt pastes nothing then, and the selection stays. The fields
+  follow Qt's own "selecting" flag for this (set on every press, cleared
+  when a release ends the selection, and never set when Qt drops a left
+  press after its press-and-hold time). Where the fields cannot follow Qt
+  they take the safe side and treat a middle release as one Qt would paste:
+  after a double click whose second press is held past the press-and-hold
+  time, after a left drag when another button is then pressed on the field
+  and held past that time (Qt drops that press and goes on selecting),
+  after a change of mode (`masked`) while the left button is held, and for
+  a release in a text that an input method is composing (Qt gives that
+  release to the input method first). The selection is then dropped and
+  the bounded paste goes in where the editor was last pressed. A plain
+  middle click and a masked field work as before.
+
+  Tested in `test_text_field.py`, `test_text_area.py` and `test_masked.py`:
+  a middle release sent to the editor while the back button holds the
+  pointer finds it read-only, the text comes from the stand-in `wl-paste`
+  with `--primary`, a long text stays scrolled where it was, and typing,
+  undo, a left drag and a double click work after it; a middle release
+  during a left drag changes nothing; after another button's press or a
+  dropped long press, or a change of mode during a left press, the editor
+  is read-only again; `clear()`, a focus change, hiding or disabling right
+  after the release drops the paste, and a release at an editor without the
+  focus starts none, also when the focus comes back at once; a draft
+  replaced right after the release, or by a handler while the editor
+  changes between read-only and editable, keeps its text, caret and
+  selection; a key after the first key of a two-key shortcut is typed; a
+  left click right after the release keeps its caret and nothing is
+  pasted, also in a scrolled text, and a middle click right after it pastes
+  where it was clicked; a double click held past the press-and-hold time still extends its
+  selection when the pointer moves. The tests' offscreen platform has no
+  primary selection, so Qt's own read is not run there, and their mouse
+  cannot hold two buttons, so the chords that release the left button
+  before the middle one are not run; the tests fail without the fix because
+  the release finds the editor editable. That platform has no input method
+  either, so the step for a composed text has no test.
+
+  Known limit, not changed by this release: with an assistive technology
+  bridge active (AT-SPI), an assistive client can call Qt's own paste
+  action on a field's editor (the EditableText `PasteText` method). Qt then
+  reads the whole clipboard text itself, on the UI thread, before any QML
+  code runs (`qtbase` `src/gui/accessible/linux/atspiadaptor.cpp`). Qt does
+  not check first that the editor is editable, so this holds for a masked
+  field too; what Qt writes there clears the field (the masked contract).
+  The kit cannot close this from QML.
+
+  **Plugin change: a sync is enough.** No native rebuild is needed.
+
+## 0.17.2 — 2026-12-03
+
+### Changed
+- The shared Rust crate has fewer `unsafe` blocks: 5 in production code
+  (11 before) and 3 in its tests (12 before). Safe calls replace raw libc
+  calls where one exists: `std::env::home_dir` for the passwd lookup of the
+  favicon reader, `seccompiler::apply_filter` to install the seccomp
+  program, and `rustix::thread::set_no_new_privs`. The two OFD lock calls
+  share one `fcntl` wrapper, and the sandbox tests share one raw syscall
+  helper. The public API is the same, so `foamy-helper` stays at 0.1.3.
+
+  Two details differ. With `HOME` unset, the home directory comes from the
+  standard library's passwd lookup, which uses a 512-byte buffer on musl
+  (16 KiB before). An empty seccomp program is refused with `EINVAL` before
+  the process sets no-new-privileges; `BpfFilter` never builds an empty one.
+
+  **Plugin change: sync and rebuild the native helper.** The crate's
+  `sandbox` feature now turns on `rustix/thread`. No package is new, so
+  `Cargo.lock` stays as it is.
+
+## 0.17.1 — 2026-11-27
+
+### Fixed
+- Crate downloads for native helper notices could wait 60 seconds per address
+  on an unresponsive route. The downloader now alternates IPv6 and IPv4
+  within one 60-second connect budget. Earlier attempts get at most 2.5
+  seconds and half the remaining time. The final address gets the rest.
+- The shared Rust crate adds `net::connect_addresses` for helpers that
+  previously had to manage fallback themselves. It uses the same address
+  order and attempt limits under the caller’s deadline. Loopback tests cover
+  a silent IPv6 route followed by working IPv4, deadline expiry and refusal.
+  A crate download test exercises urllib fallback with a local HTTP server.
+
+  **Plugin change: sync and rebuild the native helper.** Refresh Cargo.lock
+  with `cargo update -p foamy-helper --offline` for version 0.1.3. Raw TCP
+  callers must pass their approved addresses to `connect_addresses` to use
+  the new behavior. Plugins with their own HTTP connectors own their fallback.
+
+## 0.17.0 — 2026-11-27
+
+### Changed
+- The kit's UI font (`FoamyStyle.fontFamily`) is Adwaita Sans when it is
+  installed, and the system's `"sans-serif"` otherwise. The usual
+  sans-serif, Liberation Sans, has no semi-bold, so every `Font.DemiBold`
+  title (band and header titles, section headings, field labels, a
+  selected tab, a primary button) drew Bold; Adwaita Sans draws it at 600.
+  Adwaita Sans ships in the package `adwaita-fonts`, which Omarchy
+  installs (gtk3, gtk4, plymouth and gsettings-desktop-schemas require it).
+  The family is chosen once, when the shell starts (`Qt.fontFamilies()`);
+  without Adwaita Sans the family is exactly `"sans-serif"` and every
+  plugin draws as with 0.16.0.
+
+  **Every plugin's look changes, and so do its README pictures and any
+  picture or width a plugin's tests compare.** Measured offscreen at 12
+  and 14 px over nine UI strings: regular text is 6.9 % wider than
+  Liberation Sans, DemiBold text 1.6 % wider than the Bold it replaces,
+  and a line is about 8 % taller (12 px: 14.5 against 13.4 px). Titles
+  that elide end a few letters earlier, and popups grow a few pixels: the
+  demo plugin's cards are 2 to 5 px taller (devices 285 → 290, settings
+  343 → 346, empty 107 → 109; the menu and the toast keep their size).
+  Nothing in the demo states is cut or overlaps, dark or light.
+  `tests/test_ui_font.py` (new): with Adwaita Sans installed, the kit asks
+  for it, a FoamyHeroBand's DemiBold title draws with its SemiBold face,
+  and DemiBold text is wider than Normal and narrower than Bold; with
+  Adwaita Sans hidden from fontconfig (a `FONTCONFIG_FILE` that includes
+  `/etc/fonts/fonts.conf` and rejects the family), the kit falls back to
+  `"sans-serif"` and draws the same face, widths and pixels as the
+  system's sans-serif. DESIGN.md: Body font.
+
+From the foamy-todoist UI review (B2, B3): menus that float over busy
+content, and a band field that leaves the title row. New optional
+interfaces; with them off nothing changes: the demo plugin's preview
+states (Preview, MenuPreview, ServicePreview: 7 states, 14 pictures a
+theme) render the same as with 0.16.0, pixel for pixel, dark and light.
+No plugin must change.
+
+### Added
+- `FoamyShadow` (new component, in `components.json`): a soft drop
+  shadow under a surface that floats over the card, drawn without
+  effects (MultiEffect draws nothing under the software renderer): five
+  stacked rounded rectangles, each a step larger and faint, darkest at
+  the surface's edge. `spread` (gapLarge) past the sides and bottom,
+  `offsetY` (gapSmall) down, `strength` (.42 dark, .16 light), `radius`.
+  Static; it takes no pointer input. DESIGN.md: Menus.
+- `FoamyPalette.raisedMenuFill`: a raised menu's surface, a clearer step
+  above the card (dark: the text at .07 over the background, where
+  `menuFill` is .035); light themes keep `menuFill`, already lighter than
+  the card.
+- `FoamyMenu.raised` (off by default): the menu on `raisedMenuFill` over
+  a FoamyShadow, for a menu that hangs over busy content; `fill` is the
+  surface it draws (a destructive entry's tint is measured on it). Off,
+  it draws as before. `tests/test_menu.py` (LTR and RTL, scale 1.0 and
+  1.25): the same open menu shot flat and raised: just under the panel
+  every pixel of a row across it is darker raised, inside it the fill
+  changed, and nothing changed 40 px or more away. Seen failing with the
+  shadow not drawn (0 of 216 and 274 pixels darker). `run_shell`
+  (tests/common.py) hands the scene's `FOAMY NOTE` lines to the caller
+  (`notes_to`).
+- FoamyIcon: `corner-down-left` and `arrow-big-up` (Lucide 1.65.0,
+  lucide-static), 127 names, for key caps (Enter, Shift). No other icon
+  changed.
+- A field slot in `FoamyHeroBand`'s field mode: `fieldX` and
+  `fieldWidth` (off by default: `fieldWidth` -1). Set, the open field
+  spans just that part of the title row (band coordinates as drawn;
+  mirror them in RTL), growing there from its origin as before; the
+  title row stays: the title column ends a gap before the field (cut
+  with "…"), and the buttons stay shown and usable (`buttonsActive`
+  stays true: pointer, cursor stops and the ⋯ menu). `fieldRect` is the
+  open field's rectangle in the band, slotted or not, for what hangs
+  from it. It uses `FoamyHeader.titleMaxWidth` (new, -1 by default: the
+  title/meta column at most this wide, the buttons kept at the trailing
+  end). DESIGN.md: Hero band. `tests/test_band_field.py` (LTR and RTL):
+  slotted, the open field and `fieldRect` on the slot, the title row
+  opaque and enabled, a long title cut a gap before the field (after it
+  in RTL), Settings and "+" take clicks, a cursor stop lights its button
+  and the ⋯ menu opens while the field is open; the slot off again, the
+  field spans the row and the buttons are inert. Seen failing with the
+  title not capped and the buttons inert while slotted (6 checks LTR, 4
+  RTL).
+
+## 0.16.1 — 2026-11-27
+
+### Fixed
+- `FoamyPalette.onSurface(c, surface)` (since 0.15.0) stepped a colour at
+  most 1.7 times, so a dim colour on a tinted surface stayed under the
+  4.5:1 it promises. It now steps until 4.5:1 on the given surface, in
+  the same steps (Qt.lighter or Qt.darker by 1 + n × .05, the smallest
+  that reads, found by halving the range from 1 to 20 times), so the
+  hue stays as long as the colour has one; a colour that Qt.lighter can't
+  lift (near black on a dark surface) or that is on a mid grey then
+  mixes toward white or black in steps of .01. Every colour now reaches
+  4.5:1 on every opaque surface. Before / after: the dim-red fixture's
+  #a54242 on the hero band's glow under the pointer (as foamy-audio draws
+  its muted microphone) 3.88 -> #ff9898 4.60 and 3.54 -> #ffa9a9 4.74;
+  the light preview's yellow on the destructive press tint 3.67 ->
+  #6f470e 4.60 (green 4.41 -> #255b19 4.59) and on the band's glow
+  under the pointer 4.23 -> #7c4f10 4.60 and 3.97 -> #754b0f 4.65.
+  A colour that reached 4.5:1 within 1.7 times gets the same step as
+  before, pixel for pixel.
+- `onSurface` took its direction from the theme: it darkened in a light
+  theme and lightened in a dark one whatever surface it was given, so a
+  light surface in a dark theme (or the reverse) moved the colour toward
+  the surface. It now moves toward the end, white or black, with more
+  contrast on the given surface (the only one that can reach 4.5:1).
+  Before / after: dark preview status colours on white 1.00 (all went to
+  white) -> 4.56 to 4.60 (#f38ba8 -> #a86074), on #d0d0d0 1.54 -> 4.52
+  to 4.63; light preview #d20f39 on #303030 1.21 -> #ff6385 4.64, on
+  black 1.92 -> #e7103f 4.54. On the popup background nothing changes:
+  in the dark and light previews and the dim-red and mid-accent fixtures
+  every status colour and `urgent` gives the 0.16.0 result. The only
+  results that change where 0.16.0 already read are on a mid grey
+  (#767676), where black reads better than white: #ffffff 4.54 ->
+  near black 4.50 to 4.52.
+- A focused primary `FoamyButton`'s focus ring (since 0.4.0) was the text
+  colour, which reads poorly on a light accent: 1.46:1 on the dark
+  preview's accent, 1.63:1 on the light one's. It now takes the rule of
+  the keys' border (0.16.0): the text or the background colour, whichever
+  reads better on the fill drawn inside it (settled: rest, hover or
+  press; inert: its own). From pixels, at rest / under the cursor /
+  inert, before -> after: dark and dim red 1.46 / 1.23 / 2.44 -> 7.79 /
+  9.24 / 4.64; light 1.63 / 1.92 / 4.55 -> 4.34 / 3.67 / 4.55; mid accent
+  1.19 / 1.01 / 1.77 -> 6.79 / 8.19 / 4.57; dim accent 3.38 / 2.88 /
+  4.90 -> 3.38 / 3.94 / 4.90. The light preview's inert primary keeps
+  the text colour (its fill is a pale accent); the active one turns to
+  the background colour. Other kinds keep the accent ring.
+  DESIGN.md: Tokens (Status), Keyboard.
+  The kit demo's preview states render the same as with 0.16.0, pixel for
+  pixel, dark and light (no state shows a focused primary).
+  `tests/test_runtime.py` (`onSurface` in the light and dark live themes
+  on 16 greys from black to white and the popup's tints, with the status
+  colours, `urgent`, black and white: every result reads at 4.5:1, a
+  colour that reads is returned as it is, one that doesn't lands under
+  5.25:1 and keeps its hue). Seen failing: with the 0.16.0 palette (70
+  results short in the light theme, 66 in the dark one), without the
+  early return for a colour that reads (a reading colour changed), with
+  the last step always taken (up to 21.00:1) and with steps toward the
+  text colour (the hue turns). `tests/test_button_states.py` (a focused
+  primary's ring against the fill inside it, at least 3:1, from pixels,
+  in all five themes). Seen failing with the 0.16.0 button (12 checks:
+  every theme at rest and under the cursor but dim accent's rest, and
+  inert in the dark themes). Changed check: "a focused inert button shows
+  the full focus ring" compared the inert ring's colour with the active
+  one's; for a primary it now checks the width, full opacity and that
+  the ring is the text or the background colour, since the light
+  preview's two differ by design.
+
+## 0.16.0 — 2026-11-27
+
+From the foamy-todoist UI review and the plugins' keyboard reviews. New
+optional interfaces; with them off nothing changes: the demo plugin's
+preview states render the same as with 0.15.1, pixel for pixel, dark and
+light. No plugin must change, except one whose `FoamySettingsPage`
+declares its own `columnWidth` (Plugin change below).
+
+### Added
+- `FoamyTitleAction` (new component, in `components.json`): a title that
+  is a control, for a title that names what the user changes from a menu
+  (foamy-todoist's task editor: the task's place opens the move menu, in
+  the page's band and in the Wide pane's header). A leading mark
+  (`iconName`, `iconColor`), the text and a chevron on a hover fill, with
+  the keys' accent ring; a click emits `activated(false)`, Enter, Return
+  or Space `activated(true)` (for `FoamyMenu.open(keyboard)`), the
+  accessible press `activated(false)` unless disabled; a Button named
+  `accessibleName` (default: the text). As wide as its content; given
+  less, the text ends with "…" and the mark and chevron stay inside its
+  box (`minimumWidth` holds them); a cut text shows on hover in a
+  tooltip that wraps anywhere, at most `tooltipMaxWidth`
+  (`Style.space(320)`, as FoamyAction's) wide, in the kit's font, with at
+  most 3 lines of 200 characters cut with "…" (the accessible name keeps
+  it all). `fontSize`/`fontWeight` (default: the band's title),
+  `iconCenter` and `textStart` line it up with a column outside it; `menuAnchor` is
+  `menuWidth` (a FoamyMenu's) wide at its start, so a menu anchored to it
+  hangs under the control from its start (the right in RTL). DESIGN.md:
+  Title actions.
+- The compact band's title as a FoamyTitleAction:
+  `FoamySettingsHeader.titleAction` (off by default), `titleIconName`,
+  `titleIconColor`, `titleAccessibleName` (default: the title),
+  `titleButton`, `titleMenuAnchor` and `titleActivated(keyboard)`;
+  `FoamyHeroBand` passes them as `compactTitleAction`,
+  `compactTitleIconName`, `compactTitleIconColor`,
+  `compactTitleAccessibleName`, `compactTitleButton`,
+  `compactTitleMenuAnchor` and `compactTitleActivated(keyboard)`. On, the
+  control is the next Tab stop after Back; a long title gives way to
+  "Saving…" and the trailing actions. Off, no control is created
+  (`titleButton` and `titleMenuAnchor` are null) and the band draws and
+  tabs as with 0.15.1; turned off, a menu anchored to it closes, and if
+  it had the keys the caller places them (they stay on no Tab stop; Tab
+  goes to the page's first one). DESIGN.md: Hero band.
+  `tests/test_settings_header.py` (new; LTR and RTL, the RTL runs in
+  Arabic, scale 1.0 and 1.25, dark, and LTR 1.0 light): off, no control
+  created and Tab from Back to the trailing action, and the band with the
+  other title properties set draws the same pixels; on, the mark, title
+  and chevron in reading order by position (mirrored in RTL), the mark in
+  the caller's colour, click/Return/Enter/Space and the accessible press
+  with their `keyboard` argument, the press inert under a disabled
+  parent, the Tab order, ring and fill, role and name, the menu's place,
+  Esc giving the keys back, turned off with the menu open (it closes; no
+  control, no anchor), turned off with the keys and no menu (Tab reaches
+  the page's first Back; no Qt warning: `run_shell(forbid=…)` in
+  `tests/common.py` fails a run on a named log line), elide in the room
+  left, the tooltip's width cap and font, and a title of 4,500 characters
+  whose first name has no break (the tooltip stays in its 320 box, a few
+  lines high, cut to 200 characters with "…");
+  pictures `band-on-focused`, `band-on-long`; a bare FoamyTitleAction's
+  mark and text at `iconCenter`/`textStart`, its chevron inside a box
+  narrower than `minimumWidth`, its `menuAnchor` `menuWidth` wide. Seen
+  failing with Space not handled, no ring, the title as the accessible
+  name, no chevron and a click reported as keys (7 checks); with the
+  control shown and on the Tab path while off (3 checks and 110 pixels);
+  with the anchor as wide as the control (the menu's place); with the off
+  title taking the icon colour (592 pixels); with the control kept while
+  off and its Tab stop bound to `titleAction` (Qt's warning); with the tooltip capped at the header's
+  width (249 instead of 320) or without its font; with the mark's colour
+  not passed; with the accessible press not gated; with the control not
+  mirrored (the order and the menu's place in RTL); with the control
+  created while off (2 checks); with the chevron placed after the text
+  (outside a narrow box); with the control 20 px short of the room left;
+  with the tooltip's text not capped (1,068 px high, 4,588 characters) or
+  wrapping at word boundaries only (1,352 px of text in a 320 box); with
+  the control kept while off (the control, and Tab going on to the
+  trailing action); with FoamyMenu not closing when its anchor hides (the
+  menu stays open); with the text over the chevron (the order check).
+- `FoamySettingsPage.columnWidth` (default: the page's width less its
+  side paddings) and `columnInset`, for a page wider than the settings
+  width (foamy-todoist's Wide page, 880 with a settings-wide column): Back
+  and the title start at the column's edge, the error line with Retry and
+  the sections keep to the column, centred; the band's surface still runs
+  to the card's edges. `FoamyHeroBand.compactPadding` (default
+  `FoamyStyle.padding`) is the compact row's side padding the page sets.
+  A page of the settings width is unchanged (the demo's settings and
+  settings-error states, and foamy-todoist's Small settings, pixel for
+  pixel). DESIGN.md: Settings page. `tests/test_settings_header.py`: on
+  an 880 page with a 400 column, the band to the edges, Back and the error
+  at the column's start, the title and Retry inside its end, the section
+  filling it; a 420 page at the padding; a column wider than the page
+  keeps the padding; in the RTL runs (Arabic) the pages mirror and the
+  same checks hold from the right. Seen failing with the page's paddings
+  back at `FoamyStyle.padding` (5 checks: Back at 20 instead of 240, the
+  error and Retry across the card, the section 840 wide).
+  Plugin change: a plugin page that declared its own property named
+  `columnWidth` on a `FoamySettingsPage` (foamy-zendesk's settings) must
+  remove it and set the kit's `columnWidth` instead; qmllint reports
+  "Property columnWidth already exists in base type".
+- The keys' cursor border on every kit control that takes the cursor
+  (0.15.0 had it on FoamyCursorSurface, FoamyAction and FoamyTabs only):
+  `cursorByKeys` (default false; bind it to `FoamyCursor.byKeys`) on
+  `FoamyButton`, `FoamyToggle`, `FoamyDropdown`, `FoamyNumberField`,
+  `FoamyTextSettingField`, `SafeTextField` and `SafeTextArea`. With the
+  cursor on the control, the control's own 1 px outline is drawn in the
+  accent: a button's border (a primary's, since an accent border can't be
+  seen on its accent fill, in the text or the background colour,
+  whichever reads better on the fill inside it: the hover fill, or an
+  inert or disabled button's own), the
+  toggle row's fill (as its focus ring), the dropdown's trigger and a
+  field's border at the cursor border's width. Nothing moves: no width
+  changes. A text field with the text focus keeps the focus look (the
+  caret shows where the keys are). The components that own buttons pass
+  the flag on with one `cursorByKeys` each: `FoamyHeader` and
+  `FoamyHeroBand` (the ⋯ and Settings buttons), `FoamyPanelFooter` (the
+  refresh button), `FoamyInfoNote` (the (i)); a plugin's own trailing or
+  leading actions take their own. An inert or disabled `FoamyAction` or
+  `FoamyButton` under the keys' cursor now draws the keys' border too
+  (FoamyAction's faded with it, .7 and .45, as FoamyTabs fades; a
+  button's at full strength, as its focus ring), and still no hover
+  fill and the plain pointer; before, an inert FoamyAction showed no
+  cursor at all. A primary's border against the fill inside it, active /
+  inert / disabled: dark preview 9.24 / 4.64 / 4.27:1, light 3.67 / 4.55
+  / 5.29:1 (the text colour alone read 1.23 / 2.44 dark and 1.92 light
+  active; `accentInk` alone 2.66 dark disabled, 1.55 and 1.33 light inert
+  and disabled). DESIGN.md: Keyboard.
+  Plugin change, to show the keys' cursor on these: bind `cursorByKeys:
+  cursor.byKeys` on each such control that has a stop in the panel's
+  cursor, and on the FoamyHeroBand, FoamyHeader, FoamyPanelFooter or
+  FoamyInfoNote whose buttons do. Without it the pointer's look stays,
+  as before.
+  A pointer move inside a control takes the cursor back from the keys:
+  while the keys' look is on (`cursorByKeys`, `FoamyCursorSurface.byKeys`)
+  each control that reports the pointer reports it again on a real move
+  inside, as it does on entering, so the panel's existing hover wiring
+  runs (`cursor.hover(i)`); before, only entering did, so a pointer that
+  already rested on the control the keys came to could not clear the
+  look. FoamyAction and FoamyButton emit `hoveredChanged` again (`hovered`
+  stays true), FoamyToggle and FoamyDropdown `hovered(true)`,
+  FoamyCursorSurface and FoamyTabs `hovered()`; FoamyHeader, FoamyHeroBand,
+  FoamyPanelFooter and FoamyInfoNote pass it on through their
+  `…Hovered(true)`. A move is a changed scene position: when items move
+  under a resting pointer (a keys-driven scroll or reflow) Qt re-sends
+  hover, and that reports nothing. With the look off a move reports
+  nothing, as before. No plugin change is needed. The text and number
+  fields report no pointer, as before.
+  `tests/test_keys_border.py` (new; dark and light, from the card's
+  pixels): every such control, each FoamyButton kind and FoamyAction
+  active, inert and disabled, and the four components' buttons, with the
+  cursor and the flag: the outline in the stated colour at the control's
+  strength and apart from the fill inside it (a primary's at least 3:1
+  against it); with the cursor alone or
+  the flag alone: not that colour, and the flag alone draws the rest look;
+  inside the outline the pixels are the pointer cursor's, every control
+  keeps its place and size, and an inert or disabled one has no hover
+  fill. Seen failing, one edit at a time: with the 0.15.0 FoamyAction
+  (inert and disabled: no border, 8 checks), without the action's or the
+  button's keys' border (36 and 28 checks: every action, the band's,
+  header's, note's and footer's buttons; every button), a primary's in
+  the accent, in the text colour (3 checks: dark active and inert, light
+  active) or in `accentInk` (3: dark disabled, light inert and
+  disabled), the toggle's, the dropdown's, a text field's or text area's
+  left out, each component's forwarding left out (2 to 8 checks each),
+  the button's keys' border 2 px (place, size and the inside: 40
+  checks), an inert action with the hover fill, the border on the flag
+  alone or on the pointer's cursor (36 and 18 checks). The 0.16.0 kit
+  before this change cannot load the scene (no `cursorByKeys`).
+  The pointer, on every control above that reports it (not the disabled
+  ones, which take no pointer, nor the fields) and on FoamyCursorSurface
+  and FoamyTabs: with the pointer resting inside and the keys' look on,
+  the pointer reported again at the same place, and the body moving 2 px
+  under the still pointer (a probe sees Qt re-send hover), report
+  nothing; a 3 px move inside reports the pointer once and clears the
+  look; with the pointer's look a move reports nothing. Seen failing:
+  with the kit before this change (a move reports nothing: 18 checks a
+  theme, every control), with item positions instead of scene positions
+  (36: the moving body reports, and so the look is gone), with no
+  position check (21: the moving body on every control, the same place
+  on the three with a HoverHandler) and without the look's gate (18: a
+  move with the pointer's look reports).
+
+## 0.15.2 — 2026-11-27
+
+### Fixed
+- `FoamyButton` (since 0.4.0) showed an inert (`actionEnabled: false`)
+  or disabled (`enabled: false`) button by fading the whole item to .7 or
+  .45, so its label faded toward the same popup background as its fill.
+  Since 0.15.0 a primary label is `accentInk`, often the background
+  itself, so a faded primary moved its fill toward its own label. Label
+  on fill as drawn, before (dark / light preview / dim red): primary
+  inert 2.92 / 2.08 / 2.92, disabled 1.60 / 1.34 / 1.60; secondary inert
+  5.87 / 3.36 / 5.87, disabled 3.34 / 2.09 / 3.34; destructive inert
+  4.05 / 3.81 / 3.33, disabled 2.60 / 2.36 / 2.15. The button no longer
+  fades: each state draws the kind's fill with its alpha times the
+  state's mix (.7, .45), so it still tints the surface under it, and a
+  label measured on that fill over the popup background at 8 bits a
+  channel, with the fill one level nearer the label for the renderer's
+  rounding: inert 4.5:1, disabled 3:1. The label is the faded ink where
+  that reads (dark secondary: unchanged), else the faintest of the kind's
+  ink, the text and the background that does. Where the kind's own ink
+  falls just short at .7 (a dark-ink primary in a dark theme: the dark
+  preview, Tokyo Night), the inert fill steps up, at most to .8, so inert
+  keeps the active look with the same ink. Where no ink reads, the fill
+  steps toward the background: a light-theme primary turns to a pale
+  accent with the text's ink, as does a dark-theme primary whose accent
+  reads weakly on the background (Nord, Gruvbox: about .3 to .45).
+  Disabled starts no stronger than inert; a dark-theme primary's disabled
+  label is mostly the text's ink, light where inert's is dark (the dark
+  preview). After, from pixels (dark / light / dim red / mid accent / dim
+  accent): primary inert 4.59 / 4.55 / 4.59 / 4.57 / 4.61, disabled 3.08
+  / 3.06 / 3.08 / 3.07 / 3.15; secondary inert 5.89 / 4.58 / 5.89 / 4.63
+  / 5.89, disabled 3.38 / 3.06 / 3.38 / 3.14 / 3.38; destructive inert
+  4.59 / 4.61 / 4.53 / 4.59 / 4.59, disabled 3.11 / 3.03 / 3.06 / 3.07 /
+  3.11. A change between active, inert and disabled draws the new fill
+  and the new label together, at once; hover and press of an active
+  button still animate, and so does a change to or from busy under the
+  pointer: busy draws the rest fill, and the fill eases from hover or
+  press to it and back, under the same label. (A fill
+  that animated for 100 ms under the new label read 1.57:1 just after
+  inert to active and 1.09:1 after active to disabled, light primary; a
+  secondary passed a half-opaque grey.) While a button is inert or
+  disabled, its full-strength fill follows the pointer without animating,
+  so a button that
+  turns active under the pointer shows the hover fill at once, and one
+  left by the pointer while inert shows the rest fill (an animation from
+  hover to rest there read 3.90:1, settled 4.35, light primary). A theme
+  or `kind` change of an active or busy button still animates its fill
+  under the new label, as before. The border fades as before; the
+  focus ring keeps full strength. Active and busy buttons render the
+  same settled, pixel for pixel; inert and busy keep no hover or press
+  fill and show the plain cursor. `foreground` is now the label's colour in the current state.
+  Plugin change: content a plugin places inside a `FoamyButton` no longer
+  fades with it; colour it `foreground` (foamy-lock's `IconButton` does)
+  and fade a picture in the plugin. Known limits: the label is measured
+  over the popup background; on a tinted surface it reads less (hero
+  band, light and mid accent: secondary inert 3.97 and 4.00, disabled
+  2.68 and 2.70; dark `menuFill`: destructive inert 4.26, disabled 2.86).
+  Inert is close to active where the active label has little headroom:
+  dim-red destructive label 5.32 active, 4.53 inert, fill 1.08 and 1.07
+  on the surface. The active light-preview primary label is 4.34:1, and
+  3.38:1 with an accent near the background (`accentInk` takes the better
+  of two inks, with no floor), so there inert reads better than active.
+  An inert or disabled `FoamyAction` still fades (text icon on the
+  background: inert 6.24 dark, 3.45 light; disabled 3.41 dark, 2.09
+  light; computed, not measured from pixels). DESIGN.md: Tokens
+  (Disabled), Components (Buttons). `tests/test_button_states.py` (new:
+  each kind in each state in a popup and a settings page, in dark, light,
+  the dim red and two new dark fixtures, `mid-accent.toml` (Tokyo Night's
+  colours) and `dim-accent.toml`; the label and fill read from the card's
+  pixels, the states weaker in order, an inert primary with the active
+  ink where the accent's ink reads by .8, the icon in the label's
+  colour, an inert and a busy button under the pointer and pressed, busy
+  as active, the border
+  at .7 and .45 of the active one, a focused inert button's full ring,
+  each change between the three states sampled from its first moment
+  and on each change of the fill or the label for 150 ms, the hover
+  animation, a button that turns inert as it starts and active again
+  under and off the pointer (the hover or rest fill on the first sample),
+  busy starting and ending under the pointer (the fill eases between
+  hover and rest, the label keeps its colour), and an inert and a
+  disabled button of each
+  kind on a tinted surface, whose fill shows the surface through; on the
+  0.15.1 button 14 of the 18 label checks failed, all but the secondary in
+  the two dark themes, e.g. light primary inert 2.08:1).
+
+## 0.15.1 — 2026-11-26
+
+### Fixed
+- Dark themes: `FoamyPalette.onSurface(c, surface)` returned the colour
+  unchanged (since 0.1.0, where it came in light-only), so a destructive
+  `FoamyButton` label on its strongest (pressed) tint drew 4.30:1 in the preview's dark theme, under the 4.5:1
+  the kit promises for text. In a dark theme it now lightens
+  (`Qt.lighter`) in the steps the light path darkens in, only until it
+  reads at 4.5:1 on `surface` as drawn, at most 1.7 times; the hue stays
+  (preview dark #f38ba8 -> #ff92b0, 4.73:1; Nord #bf616a, 3.05:1 on its
+  background -> #ef7984, 4.60:1, and 2.32:1 on the pressed tint ->
+  #ff97a1, 4.61:1). Light themes are unchanged. Plugins' dark looks change at their
+  next sync only where a status colour did not read: the destructive
+  label, a destructive menu row under the cursor, the urgent tab count and
+  error or status text in themes with a dim red or yellow (Nord, Kanagawa,
+  Miasma, Solitude and others). `tests/test_tabs.py` (the destructive
+  label check now runs in the dark cases, which failed at 4.30:1 before;
+  a status colour that already reads comes back unchanged; seen failing
+  when the loop always takes one step), `tests/test_runtime.py` (a live
+  switch to Nord: the red reaches 4.5:1 and changes; seen failing at
+  3.05:1 with the dark branch removed). DESIGN.md: Tokens.
+- Status text that still drew the raw red: `FoamySettingsError` (since
+  0.1.0), the `FoamyPanelFooter` status error (since 0.4.0) and the icon of
+  a destructive `FoamyAction` under the pointer or cursor (since 0.1.0).
+  In a dark theme with a dim red they stayed far under 4.5:1 (Nord 3.05:1
+  on the background, 2.67:1 on the action's tint), and a settings page
+  showed two reds: the raw one in `FoamySettingsError` beside the readable
+  one under a field. They now use `onSurface` (the action on its red tint,
+  as `FoamyButton` and `FoamyMenu` do), and `FoamySettingsError` and the
+  footer take the theme's red (`FoamyPalette.error`), as the field errors
+  do. The urgent `FoamyTabs` count (since 0.12.0) was measured on the
+  background but drawn on the cursor's fill under the cursor or pointer
+  (Nord 3.72:1, the preview's light red 4.27:1): it is now measured on
+  that fill, its strongest surface, so it keeps one colour in both states.
+  A colour that already reads there is unchanged: the preview's dark theme
+  renders the same, pixel for pixel. Light: the urgent count (#d20f39 ->
+  #c80e36, 4.62:1 on the cursor's fill) and the destructive action's icon
+  (3.79:1 -> #b70d32, 4.71:1) darken a little. Nord: the settings and
+  footer errors #bf616a -> #ef7984 (4.60:1), the action icon -> #ff8490
+  (4.65:1), the urgent count -> #ff8e99 (4.60:1 on the cursor's fill).
+  `tests/test_components.py` (now also in the light theme and a dark
+  theme with a dim red, `tests/fixtures/themes/dim-red.toml`: the pressed
+  destructive label on the real button's fill, the action's icon under
+  the pointer and the cursor, the footer status error, the settings error
+  matching the field error; each seen failing with the raw colour) and
+  `tests/test_tabs.py` (the count on the hovered tab, also with the dim
+  red; seen failing at 4.27:1 light and 3.93:1 dim red). Plugins see the
+  change at their next sync, only in themes whose red did not read there.
+  Known limit: a destructive `FoamyAction` is measured with the popup
+  surface under its tint; in a hero band or on a selected row the fill
+  under it differs and the icon can stay under 4.5:1 (still more than the
+  raw red gave). Plugin change: a plugin's own error line should use
+  `FoamyPalette.onSurface(FoamyPalette.error)` instead of
+  `Commons.Color.urgent` (DESIGN.md: Empty / loading / error), or it shows
+  a second red beside the kit's.
+
+## 0.15.0 — 2026-11-26
+
+From the foamy-todoist UI review. Every plugin's look changes at its next
+sync (selected rows, tab counts, light themes): render each plugin's
+preview in dark and light and look at it.
+
+### Fixed
+- `FoamyPalette.onAccent` (since 0.1.0) is now `accentInk`. QML reads a
+  property named `on` + a capital letter as a signal handler, so it never
+  had a colour, and every primary `FoamyButton` label was black (#000000)
+  on the accent. `accentInk` is the popup's text or background, whichever
+  has more contrast on the accent (measured, so a mid-tone accent such as
+  Ethereal's or Solitude's gets the readable one). Plugin change: foamy-lock (studio/StudioButton.qml) reads
+  `FoamyPalette.onAccent`; it must read `accentInk` at its next sync.
+  `tests/test_components.py`.
+- `FoamyMenu` (since 0.4.0) anchored inside a row's `FoamyCursorSurface`
+  (or any other bordered surface) took that surface for the card and drew
+  nothing usable: the host is now the first bordered surface above the
+  popup's body (the item with `foamyMenuReserve`). Outside a FoamyPopup or
+  FoamyPopupCard it is found as before. Plugin change: a `host` set by hand
+  only for this can go. `tests/test_menu.py`.
+- `FoamyMenu.open(true)` (from the keys), and a submenu, start on the
+  checked entry when exactly one is checked (the current choice), else on
+  the first. Before, they always started on the first, so Enter twice on a
+  property (a priority, a project) picked the first option. With several
+  checked (toggles, labels) Enter would turn one off, so those start on
+  the first as before. `tests/test_menu.py`.
+
+### Changed
+- `FoamyMenu` grows its card only when the shown level (laid out first)
+  fits neither below nor above its button and growing helps, and by at
+  most `maxGrowHeight` of menu (9 rows, a new property); past it the menu
+  scrolls. A submenu, the way back, or a card still shrinking from an
+  earlier open decides again; once grown, the card keeps the largest size
+  it took while the menu is open (a shorter submenu doesn't shrink it), and
+  the entry the keys are on stays in view as the card grows. Before, every menu reserved room
+  below its button, so a long one (labels, projects) grew the card up to
+  the whole screen, also where it fit above. `tests/test_menu.py`.
+- The selected look (`FoamyCursorSurface.current`) is
+  `FoamyPalette.selectedFill` (the accent, faint) instead of the host's
+  grey, also under the cursor. New: `byKeys` draws the keys' cursor with
+  a 1 px accent border, and `currentBar` adds a 3 px accent bar at the
+  reading start of a selected row whose details show in a pane.
+  `FoamyCursor.byKeys` (true after `move()`, false after `hover()`; set it
+  when a key handler sets `index` itself), `FoamyAction.cursorByKeys` and
+  `FoamyTabs.cursorByKeys` carry it; the buttons inside FoamyHeader,
+  FoamyHeroBand, FoamyPanelFooter and FoamyInfoNote keep the plain look.
+  Plugin change, to show the keys' border: bind `byKeys`/`cursorByKeys` to
+  `cursor.byKeys`, and set `cursor.byKeys = true` where a key handler
+  moves the cursor without `move()` (FoamyTabs.moveCursor, a stop set by
+  index). Without it the pointer's look stays, as before. DESIGN.md:
+  Keyboard. `tests/test_tabs.py`, `tests/test_components.py`.
+- Light themes: `onSurface()` darkens a status colour only until it reads
+  at 4.5:1 on the popup background (`contrastRatio()`, from 0.14.2),
+  measured as drawn (8 bits a channel), at most 1.7 times darker; it was a
+  fixed `Qt.darker(c, 1.35)`, which made a red that already read darker
+  than the body text. It also takes a colour given as text, and an
+  optional `surface` for a colour drawn on a tinted fill: the destructive
+  `FoamyButton` label (on its strongest tint) and a destructive menu row
+  under the cursor use it. Menus in a light theme: `menuFill` lighter than
+  the card and a new `menuBorder` (text .40; dark: `border`), which
+  `FoamyMenu` uses (a visual change, checked in the light preview renders;
+  no test measures it). DESIGN.md: Tokens. `tests/test_tabs.py` (light
+  runs), `tests/test_runtime.py`.
+- `FoamyTabs` counts are `bodySmall` and, on a closed tab, `secondaryText`
+  (were `caption` and `mutedText`, the faintest text in the row).
+  DESIGN.md: Tab row. `tests/test_tabs.py`.
+
+### Added
+- `FoamyIcon`: `tag` (Lucide).
+
+## 0.14.2 — 2026-11-26
+
+### Added
+- FoamyIcon: `mail` and `mail-open` (Lucide 1.65.0, lucide-static), 124
+  names, for foamy-zendesk. No other icon changed.
+- `FoamyPalette.contrastRatio(a, b)`, the WCAG 2 contrast ratio of two
+  opaque colours, and `FoamyPalette.readableTint(alpha, ratio, limit)`,
+  the lightest tint of `text` over `background` from `alpha` up to `limit`
+  (steps of .01) with at least `ratio` contrast on `background`.
+
+### Changed
+- `FoamyPalette.mutedText` (hints, empty states) reaches 4.5:1 (WCAG AA
+  for small text) on the popup surface in light themes. Before, tint .55
+  gave 2.47:1 in Rosé Pine, 2.53:1 in Catppuccin Latte, 3.65:1 in Lupine
+  and 4.20:1 in Flexoki Light. Now a light theme uses the lightest tint
+  from .55 up that reaches 4.5:1: .55 in White (4.76:1), .58 in Flexoki
+  Light, .62 in Lupine, .82 in Catppuccin Latte and .84 in Rosé Pine.
+  Dark themes keep tint .55.
+- `FoamyPalette.secondaryText` (meta, section labels) reaches 5.5:1 in
+  light themes, so it stays darker than the muted tone: tint .72 gave
+  3.62:1 in Catppuccin Latte and 3.49:1 in Rosé Pine, which now use .90
+  and .93. White, Flexoki Light and Lupine keep .72 (9.23, 7.67 and
+  6.24:1). Dark themes keep .72. Both stop at a ceiling (muted .84,
+  secondary .95 of the way to the text), so a light theme with weak text
+  keeps three tones and a field's placeholder stays below .85; such a
+  theme stays under the ratios. Muted text on `fieldFill`,
+  `hoverFill` or `noteFill` stays below 4.5:1 (3.87:1 to 4.31:1 in the
+  light themes). DESIGN.md: Tokens, Text tones. Plugin change: none
+  needed; plugins get it with their next sync. `tests/test_runtime.py`.
+
+### Upgrading
+- The sync changes `FoamyIcon.qml` and `FoamyPalette.qml`.
+  `kit/i18n-texts.json` did not change. No plugin needs a code change.
+
+## 0.14.1 — 2026-11-26
+
+### Fixed
+- `FoamyDropdown.select()` (since 0.1.0): a pick of the value in use ends
+  the hold of an older pick, so the last pick shows. Before, only a pick
+  of another value was held, so with `value` "c" the picks "a" and then
+  "c" kept "a" on show (`shownValue` "a", `pickHeld` true) until `value`
+  changed, "a" was refused or `pickHoldMs` (10 s) passed; in foamy-monitor,
+  with GTK scale 2 in use, the picks 3 and then 2 showed 3 until the
+  request for 3 ended. Code that picks with `select()` met it; a pick from
+  the list did not, as opening the list ends a hold. The pick of the value
+  in use still emits `changed()` with a serial of its own, and a refusal
+  of the older pick after it (`saveFailed(serial)`) changes nothing.
+  Plugin change: none needed. `tests/test_features.py`.
+- `FoamyDropdown`'s queue link (`queue`, `queueKey`, since 0.14.0) ends
+  a pick whose save is refused as it runs also when `onChanged` saves
+  another value than the option. Before, after `changed()` the link ended
+  the pick only when `failed()` named the option's value, so foamy-teams'
+  "When all accounts are closed" pick "hide", saved as
+  `hideWhenClosed: true`, stayed on show for 10 s beside the error when
+  it waited behind a running CLI save and the widget lost its bar entry
+  meanwhile. Now a refusal or failure of the key ends the held pick,
+  whatever value it names, when the queue runs no other save and keeps no
+  save of the key waiting. So a failed older save of the key leaves a
+  newer pick whose save still waits, even one of the same value (a
+  dropdown bound to the stored settings lost it before), and such a
+  dropdown gives way when its own CLI save fails, mapped value or not, as
+  the failure rolls back nothing it shows. Another object linked as the
+  queue, with only a `failed(key, value, error)` signal, has no such
+  state: there the failure must name the option's value, as before, so an
+  older pick's failure leaves a newer pick on show. FoamyScheduleDay's
+  link is unchanged and matches a later refusal by the range it sent; its
+  header and README.md said it works "as FoamyDropdown does" and now say
+  that. Plugin change: none needed; foamy-teams' dropdown works as it is.
+  DESIGN.md: Choices. `tests/test_features.py`.
+- `FoamyTextSettingField` and `FoamyNumberField` (`saveFailed()`, since
+  0.3.4) show the saved value again when `saveFailed()` is called inside
+  their own `committed()`, and the same input can be sent again. Before,
+  a commit emitted `committed()` before the field settled its draft, and
+  `saveFailed()` shows `value` only in a settled field, so a save that
+  FoamyPrefsQueue refuses at once (a widget with no bar entry, a value the
+  schema refuses, a kept invalid stored list), whose `failed()` comes
+  inside the caller's `onCommitted`, left the refused text on show beside
+  the error. Now the field settles first (no draft, its text the committed
+  value) and then emits `committed()` with the same value, so the wiring
+  DESIGN.md gives (the queue's `failed()` calls the field's
+  `saveFailed()`) works as written; inside `committed()` the field is no
+  longer `editing`. Plugin change: none needed; foamy-todoist
+  (TodoSettings.qml, the Open command) and foamy-lock
+  (studio/ScenePage.qml, the colour field) can drop their
+  `Qt.callLater(… .saveFailed)` at their next sync.
+  `tests/test_features.py`.
+- `FoamySettingsPage.focusBack()` (since 0.1.0) gives a hidden page no
+  keys. foamy-github, foamy-syncthing, foamy-todoist,
+  foamy-train, foamy-vitals and foamy-zendesk call
+  `Qt.callLater(settingsPage.focusBack)` when Settings shows. Qt delivers
+  queued input events before deferred calls, so when Settings showed and
+  hid again in one event-loop turn (two quick inputs while the shell was
+  busy, or a settings IPC call and then a close), the call ran on the
+  hidden page and gave the keys to its hidden Back button: Esc went to
+  the hidden page and did nothing, also after the popup closed and
+  opened again. FoamyPopup gives the keys back only when the item that
+  has them hides, so it could not see this; the plugins' own refocus,
+  which they dropped at the 0.14.0 sync, used to cover it. Now a call
+  while the page does not show tries once more after the current
+  event-loop turn and gives the keys only if the page shows then: a call
+  that runs after Settings hid again leaves the keys where they are, and
+  one made at once before the page's `visible` follows the settings state
+  (a handler of `editing` that runs first) still gives the page the keys.
+  Plugins may rely on this: call `focusBack()` at once or deferred, when
+  or after Settings shows; a call after Settings hid does nothing. Every
+  plugin's call on its dev branch already runs deferred after Settings
+  shows (foamy-audio, foamy-bolt, foamy-clock, foamy-github, foamy-media,
+  foamy-notification-center, foamy-power, foamy-syncthing, foamy-teams,
+  foamy-todoist, foamy-train, foamy-vitals, foamy-weather, foamy-zendesk)
+  or from the page's own account editor (foamy-teams' `leaveEditor()`,
+  which after a save that ends with the popup closed now leaves the keys
+  alone). Plugin change: none needed. `tests/test_popup_keys.py`.
+- The 0.14.0 notes below and the docs said three things that are not so
+  for every plugin; the 0.14.0 text is corrected (0.14.0 was not merged
+  to main or tagged). (1) The pick serial entry said a handler
+  that takes only `value` needs no change, which is true, but code that
+  emits `FoamyDropdown.changed()` itself with one argument throws
+  "Insufficient arguments" since 0.14.0 (foamy-lock's studio test, the
+  runtime tests of foamy-teams and foamy-lock); 0.14.0's Upgrading now
+  says to pick with `select()` instead. (2) The queue link entry said
+  foamy-power, foamy-monitor and foamy-notification-center adopt the
+  link, but none of them saves a dropdown through FoamyPrefsQueue
+  (foamy-power saves through its helper, with a failure signal of its
+  own; foamy-notification-center through its own queue; foamy-monitor
+  through its own requests). They are now named under the pick serial
+  entry, as their own failure paths compare picks, and the link entry
+  names the eleven plugins that link a dropdown. (3) FoamyPopup's key
+  return (0.14.0) learns the item with the keys from the window's
+  `activeFocusItem`, which Qt keeps only in the active window; a test
+  that runs the popup in a window that is not active, or in none, sees no
+  key return (foamy-bolt, foamy-vitals and foamy-github had to activate
+  the window, or put the popup in one, before dropping their refocus).
+  README.md (Components), the FoamyPopup header and 0.14.0's Upgrading
+  now say so. No kit code changed. Plugin change: none needed. No test:
+  only documentation changed.
+- `preview/render.py` (`PreviewShell.qml.in`, since 0.1.0) writes every
+  card picture (`<state>.png`) with its alpha channel, the corners outside
+  a rounded card transparent. Before, a card that held a fully opaque
+  rectangle without radius (FoamyTabs' open-tab underline) or an opaque
+  image came out RGB with black corners: under the software renderer
+  `grabToImage()` leaves out its transparent fill as soon as one node is
+  opaque, as Qt tests the opaque area with `QRegion::contains()`, which
+  means "overlaps". The card is now captured through a
+  ShaderEffectSource whose layer keeps an alpha channel, sized to the
+  direct grab's whole device pixels, so a display scale where the card
+  covers part of a pixel (`--scale 1.25`, 382 px high) resamples nothing.
+  Every pixel the card fully covers is the one the old capture gave, its
+  rounded edge fades out instead of into black, and a picture that had
+  transparent corners before is the same to the pixel (foamy-syncthing
+  and foamy-todoist, dark and light, compared state by state;
+  foamy-syncthing also at scale 1.25). A FoamyPopupCard's copy on the
+  screen picture has the screen in its corners. A capture that
+  `grabToImage()` refuses (a card under a pixel wide) fails the render at
+  once with "FOAMY FAIL the card capture did not start", where the old
+  grab waited out the render's timeout. Plugin change: none
+  needed; foamy-media, foamy-syncthing and foamy-todoist, whose committed
+  `preview.png` has black corners, may render it again. README.md:
+  Preview. `tests/test_preview.py`.
+- `foamy-helper`'s tests (`kit/rust/foamy-helper`) run the scripts that
+  need bash with bash. Five ran with `/bin/sh` and bash syntax or wording,
+  which dash, `/bin/sh` on Debian and Ubuntu, does not take. Four redirect
+  from a descriptor above 9 (`cat <&12`), which dash refuses with "Bad fd
+  number":
+  `child::tests::inherited_fds_reach_the_child_under_their_number` and,
+  through the fake bubblewrap,
+  `sandbox::tests::a_seccomp_memfd_serves_more_than_one_run`,
+  `bwrap_names_each_temporary_fd_by_its_own_duplicate` and
+  `bwrap_keeps_its_own_copy_of_the_fds_it_names`.
+  `bwrap_runs_with_the_seccomp_filter_and_inherited_fds` reads bash's
+  message for a fork that fails, which dash words otherwise. foamy-kit's
+  "foamy-helper crate" job (new in 0.14.0) on ubuntu-24.04 failed the
+  first three (116 passed, 3 failed): the descriptor numbers decide, and
+  the job skips the bubblewrap test. They now run `/bin/bash -c`,
+  `#!/bin/bash` scripts and `/usr/bin/bash` in the sandbox; only test code
+  changed, and the crate builds the same helper. Plugin change: a plugin
+  with a native helper rebuilds it (see Upgrading).
+  `kit/rust/foamy-helper/src/child.rs` and
+  `kit/rust/foamy-helper/src/sandbox/tests.rs`.
+
+### Upgrading
+- The sync changes `FoamyDropdown.qml`, `FoamyNumberField.qml`,
+  `FoamyTextSettingField.qml`, `FoamySettingsPage.qml` and, in comments
+  only, `FoamyPopup.qml` and `FoamyScheduleDay.qml`. `kit/i18n-texts.json`
+  did not change: `check.sh` asks the catalogs for no new text.
+- `kit/rust` changed in its tests only, but `native.pin` hashes the whole
+  vendored `kit/rust`: foamy-audio, foamy-github, foamy-lock, foamy-media,
+  foamy-monitor, foamy-notification-center, foamy-notifications,
+  foamy-power, foamy-syncthing, foamy-todoist, foamy-train, foamy-vitals,
+  foamy-weather and foamy-zendesk rebuild their helper after the sync
+  (`kit/native/build-native.sh .`) and commit the new binaries and
+  `native.pin`; until then `check.sh`, `tests/kit-check.sh` and `--verify`
+  report the binaries stale. `foamy-helper`'s version stays 0.1.2.
+- No plugin needs a code change. foamy-todoist (TodoSettings.qml) and
+  foamy-lock (studio/ScenePage.qml) can call `saveFailed()` at once
+  instead of through `Qt.callLater`. A plugin test that reads a settings
+  field's `editing` or text inside its own `onCommitted` sees the field
+  settled now.
+- A plugin still on 0.13.1 reads 0.14.0's Upgrading too: it now says
+  that code emitting `FoamyDropdown.changed()` itself picks with
+  `select()`, and that a test runs FoamyPopup in an active window.
+- foamy-media, foamy-syncthing and foamy-todoist may render their
+  `preview.png` again with `preview/render.py` for rounded corners.
+  foamy-menu's black-cornered `preview.png` comes from its own
+  `tests/launcher.py --shots`, which this does not change.
+
+## 0.14.0 — 2026-11-22
+
+### Added
+- `foamy_helper::json::run_bytes(main, render)`: `json::run` for a
+  one-shot helper that encodes its reply line itself (foamy-vitals' sample
+  line). `main` returns the finished bytes, which go to standard output
+  under `run`'s reply lock and panic hook: a panic in another thread waits
+  until the whole line is out, a later one prints no second reply, one
+  before it prints `render` of an `INTERNAL` failure, and the process ends
+  in 101 for a panic. An `Err` from `main` prints `render(&failure)` with
+  its exit code, as `run` does. Every existing function keeps its meaning.
+  Plugin change: foamy-vitals passes its sample line to `run_bytes` and
+  drops its own panic hook. README.md: The shared crate, Panics and
+  arguments. `kit/rust/foamy-helper/src/json.rs` (tests
+  `run_bytes_prints_the_line_or_one_reply`,
+  `a_panic_while_run_bytes_writes_its_line_waits_for_it`).
+- `.github/workflows/foamy-helper.yml`, foamy-kit's own CI job for the
+  shared crate: `cargo fmt --check`, Clippy with warnings as errors for
+  each feature set and `cargo test --all-features` of
+  `kit/rust/foamy-helper`, with the toolchain `kit/rust/rust-toolchain.toml`
+  pins and read-only contents permission. Before, the crate's tests ran
+  only locally (`tests/test_native.py`). Sync never copies this file:
+  `checks.yml` is the workflow plugins get, so the job is not in it. No
+  plugin change. README.md: Tooling. `tests/test_sync_check.py` now checks
+  this workflow too (actions pinned by commit, read-only by default) and
+  fails any write permission outside verify-native.yml's attest job.
+- `kit/i18n-texts.json`: one list of the English texts kit components hand
+  a plugin to translate, each with the component that hands it out and
+  where it shows up: FoamyClipboard's three paste failures (also
+  `SafeTextField.pasteError` and `SafeTextArea.pasteError`), FoamyNative's
+  `UNAVAILABLE_TEXT`, and FoamyPrefs' four save errors
+  (`FoamyPrefsQueue.error`). Sync copies it into every plugin as it is
+  (hashed whole, like `REVIEW.md`), so a plugin's catalog test reads it
+  instead of keeping its own copy of the texts. `check.sh` (and so the
+  `design-lint` check of `tests/validate.sh`) now fails a plugin whose
+  catalog (`i18n/*.json`) lacks a text of a component the plugin carries,
+  or has it empty, naming the catalog, the text and the component
+  (`i18n/no.json lacks "…", which FoamyClipboard hands the plugin to
+  translate (kit/i18n-texts.json)`). A plural entry counts as empty
+  without a non-empty `other` form, the form `FoamyI18n.t()` shows, and
+  the message then adds `(a plural entry needs a non-empty "other")`.
+  `--lint-only` skips the check, and a plugin without catalogs needs none.
+  The kit's own labels (Settings, Back, Retry…) and the context-menu
+  labels a field passes to `translate` are not in the list. Plugin change:
+  add the missing texts to every catalog (see Upgrading); foamy-zendesk
+  (`tests/i18n.test.cjs`), foamy-teams and foamy-github
+  (`tests/runtime-panel.py`) can read the list instead of their copies.
+  README.md: Sync, Check; DESIGN.md: Copy. `tests/test_sync_check.py`;
+  the list is tied to the kit's texts in `tests/i18n.test.cjs`,
+  `tests/qml/Clipboard.qml` and `tests/qml/Lifecycle.qml`.
+- `FoamyBoundedCollector` (new component, `kit/FoamyBoundedCollector.qml`):
+  a Process's stdout or stderr with a memory bound, in place of
+  StdioCollector, which keeps the whole stream however much the child
+  prints. It keeps the start of the stream, at most `limit` characters
+  (default 65536), drops the rest as it arrives (a chunk-mode SplitParser,
+  as FoamyPrefsQueue's stderr), and sets `truncated` when it cut; `text`
+  is read in the Process's `exited` handler, and `clear()` in its
+  `started` handler begins each run. A cut never keeps half of a surrogate
+  pair, and after a cut the collector keeps no later output until
+  `clear()`, so `text` is always the start of the stream, even when the
+  cut backed off a pair and left room. Quickshell decodes each pipe read
+  on its own, so a character whose
+  UTF-8 bytes arrive in two reads shows as U+FFFD (StdioCollector decodes
+  the whole stream at once); ASCII and a stream that arrives in one read
+  are exact. Plugin change: none needed; a plugin adopts it when it
+  touches a collector (foamy-idle-suspend's probes first), after `sync.sh
+  <plugin> --add FoamyBoundedCollector`, and treats a `truncated` reply as
+  a failure, never as the whole reply. README.md: Components.
+  `tests/test_collector.py`.
+- `FoamyDropdown` pick serials: `changed(value, serial)` gives each pick a
+  new serial, and `saveFailed(serial)` drops the pick on show only when it
+  is that pick. Before, `saveFailed()` named no pick, so after quick picks
+  a caller whose saves end one by one could not drop only the one that
+  failed: a refusal of the first of the picks A, B, A dropped the second
+  A, and comparing values (foamy-power, foamy-monitor and
+  foamy-notification-center check `pickedValue`) takes a repeated value
+  for the refused one. `saveFailed()` without a serial works as before,
+  and a handler that takes only `value` needs no change; code that emits
+  `changed()` itself must pass a serial now (see Upgrading). Plugin
+  change: none needed; a plugin that ends a pick on its own failed save
+  may pass the serial instead of comparing `pickedValue`: foamy-power
+  (its helper's own failure signal), foamy-monitor (its own requests) and
+  foamy-notification-center (its own save queue) at their next sync.
+  DESIGN.md: Choices. `tests/test_features.py`.
+- `FoamyDropdown.queue` and `queueKey`: a dropdown linked to the
+  FoamyPrefsQueue it saves through and its key ends its pick by itself
+  when the queue refuses that key: at once when `save()` refuses the pick
+  (a value the schema rejects, a kept invalid stored array, a widget with
+  no bar entry; `save()` returns false), and when a pick that waited
+  behind a running CLI save is refused as it runs, which only `failed()`
+  reports. Before, such a pick stayed on show next to the error for up to
+  `pickHoldMs` (10 s) unless the plugin called `saveFailed()` on
+  `save()`'s false return, and the later refusal reached only `failed()`.
+  A refusal of another key leaves the pick; a dropdown without the link
+  works as before. Plugin change: none needed; a plugin that saves a
+  dropdown through FoamyPrefsQueue sets `queue` and `queueKey` and drops
+  its own `saveFailed()` call at its next sync (foamy-bolt, foamy-clock,
+  foamy-github, foamy-media, foamy-syncthing, foamy-teams, foamy-todoist,
+  foamy-train, foamy-vitals, foamy-weather and foamy-zendesk have such
+  dropdowns). DESIGN.md: Choices. `tests/test_features.py`.
+- `FoamyScheduleDay.saveFailed()`, and the same `queue`/`queueKey` link
+  as FoamyDropdown. Before, after a save that failed without changing
+  `value`, the time fields kept the unsaved range and Enter did not send
+  it again (the row had sent it already). `saveFailed()` shows `value`
+  again and lets the same range be sent again, as
+  `FoamyNumberField.saveFailed()` does; a time field edited since the
+  range was sent keeps its newer draft. A row linked to the
+  FoamyPrefsQueue it saves through calls it itself when the queue refuses
+  its key: at once when `save()` refuses the range, or later for a range
+  the row sent that the queue refuses as it runs. Plugin change: none
+  needed; foamy-train and foamy-zendesk may link their rows
+  (`queue: prefs; queueKey: modelData`). `tests/test_schedule.py`.
+
+### Changed
+- DESIGN.md, Tab row: names the one tab row that is not `FoamyTabs`: a
+  footer row that switches the popup's source and shows each source's
+  brand glyph (foamy-media's Spotify and YouTube tabs, with the glyph and
+  the equalizer, which FoamyTabs cannot draw). Such a row is an
+  `Accessible.PageTabList`, each tab an `Accessible.PageTab` with
+  `Accessible.selected` on the open one, and each tab is one stop of the
+  panel cursor. Plugin change: foamy-media gives its footer row the
+  `PageTabList` role (its tabs are `PageTab`s already); foamy-syncthing's
+  Folders / Devices row and foamy-monitor's Display / Advanced / Wireless
+  row move to `FoamyTabs`. No kit code changes.
+- `FoamyText.cap()` and `tooltip()` cut a line where a reader sees a
+  character end. Before, they cut by code point (as documented), so the
+  letter at the cut could lose its accent or vowel sign (an Arabic letter
+  kept without its fatha), an emoji its skin tone, a ZWJ sequence could
+  end in a joiner, and a flag show half (one regional indicator). The cut
+  now drops the whole cluster before the "…", with foamy-media's rules: the
+  Unicode 16 combining marks, Hangul jamo, the Thai and Lao vowel sign AM,
+  the halfwidth kana voiced sound marks, joiners, variation selectors,
+  skin tones, tags and flag pairs (Unicode's other grapheme rules, a
+  conjunct across a virama or a prepended sign, are not followed). The
+  functions, their arguments and the code-point count of `maxChars` are
+  unchanged; a cut line can come out shorter. It reaches the bar tooltips
+  of every plugin and the `FoamyAction`, `FoamyButton` and
+  `FoamyPanelFooter` tooltips. Plugin change: foamy-media can drop its own
+  copy of the rules (Model.js `scriptMarks`, `isScriptMark`,
+  `continuesCluster`, `splitsFlag`). `tests/text.test.cjs`.
+
+### Fixed
+- The preview's mock bar (`preview/qml/MockBar.qml`, since 0.1.0) has the
+  theme's bar colours, as the host's bar binds them: `foreground` and
+  `barForeground` the bar text, `background` the bar background, `urgent`
+  the bar's active colour. Before, it was white on black whatever the
+  theme, so a host part a popup draws in the bar's colours showed wrong:
+  in a light picture foamy-monitor's brightness slider had a white fill on
+  a faint white track. Renders of the demo plugin are unchanged;
+  foamy-monitor's display and trial pictures now show the slider as the
+  host does, in both themes. No plugin change is needed; a plugin test
+  that renders or reads the mock bar's colours sees the theme's. README.md:
+  Preview. `tests/test_preview.py`.
+- `SafeTextField` and `SafeTextArea` (since 0.13.1) give the keys of a
+  focused field that hides to the nearest key home that shows
+  (FoamyClickAway's `foamyKeyHome`: FoamyPopup's key catcher, a settings
+  page), as a click-away does, else to the nearest focus scope as before.
+  Before, the keys always went to the nearest focus scope, so the panel's
+  keys (Esc, arrows) did nothing after a focused field hid until the
+  plugin moved the focus itself. A key home that hides with the field (a
+  settings page closing) passes the search on. Plugin change: none needed;
+  a plugin that moves the focus after a field hides (foamy-notification-
+  center's search) can drop that at its next sync. DESIGN.md: Click-away.
+  `tests/test_text_area.py`.
+- `FoamyPopup` (since 0.1.0) gives the keys back to its body when the item
+  in the body that has them hides: a settings page left with Back, or
+  reset when the popup closes on it (FoamySettingsState). Before, Qt kept
+  the keys on the hidden page, and the host's focus on the next open went
+  back to it: the first Esc after reopening, or after Back, went to the
+  hidden page instead of closing the popup, unless the plugin refocused
+  its list in `onHidden`. Now, once the item has hidden, the keys go to
+  the nearest key home that shows: the settings page while it still shows
+  (a focused Retry that hides as its retry starts leaves Esc on the page,
+  which goes back), else the body's key home (`focusTarget`, the body
+  item by default). A plugin's own refocus, at once or later, still wins.
+  Plugin change: none needed; foamy-bolt's `onHidden` refocus can go at
+  its next sync. README.md: Components; DESIGN.md: Click-away.
+  `tests/test_popup_keys.py`.
+- `foamy_helper::favicon` cache (since 0.13.1): a cache on a file system
+  whose clock runs a little ahead of this one (NFS, SMB) reuses its icons
+  again. 0.13.1 made every file time in the future stale, so there each
+  new icon looked stale at once and every request looked it up and wrote
+  it again (up to 2 s). A time up to 60 s ahead now counts as age 0; one
+  further ahead (the clock was set back) is still stale. No source change
+  is needed. `kit/rust/foamy-helper/src/favicon/tests.rs` (test
+  `only_a_cached_icon_younger_than_a_day_is_reused`).
+
+### Upgrading
+- `kit/rust` changed (`json::run_bytes`, the favicon cache): a plugin with
+  a native helper rebuilds it after the sync (`kit/native/build-native.sh
+  .`) and commits the new binaries and `native.pin`; until then `check.sh`,
+  `tests/kit-check.sh` and `--verify` report the binaries stale.
+  `foamy-helper`'s version stays 0.1.2, so no plugin `Cargo.lock` changes.
+- `check.sh` asks each catalog for the texts in `kit/i18n-texts.json` of
+  the components a plugin carries (see Added). On the plugins' dev
+  branches (kit 0.13.1) it fails 13 plugins until they add them to
+  `en.json` and `no.json`: "The saved list in shell.json isn't valid, so it
+  wasn't replaced." (audio, bolt, clock, media, menu, monitor,
+  notification-center, power, syncthing, train, vitals, weather); the
+  three paste failures (audio, monitor, power, which carry the text field
+  through FoamySettings without showing one); "Settings can't be saved:
+  this widget has no bar entry." (menu, monitor, notification-center);
+  "That value isn't allowed." and "Couldn't save the setting." (monitor,
+  notification-center); FoamyNative's "This plugin's helper isn't
+  available for this CPU." (lock).
+- `FoamyDropdown.changed()` has a second argument, the pick's serial (see
+  Added). A handler that takes only `value` works as before, but code
+  that emits `changed()` itself with one argument now throws
+  "Insufficient arguments" (foamy-lock's studio test and the runtime
+  tests of foamy-teams and foamy-lock did): a test or caller that emits
+  `changed()` itself picks with `select(value)` instead, which shows the
+  pick as the list does and emits `changed(value, serial)`.
+- FoamyPopup's key return (see Fixed) learns the item with the keys from
+  its window's `activeFocusItem`, which Qt keeps only in the active
+  window. On the desktop the popup's window is active; a plugin test that
+  runs the popup in a window that is not active, or in none, sees no key
+  return, so before it drops its own refocus it puts the popup in a
+  window and activates it (foamy-bolt, foamy-vitals and foamy-github had
+  to).
+- `tests/test_text_field.py` (new, `tests/qml/TextField.qml`) tests a
+  plain SafeTextField through real keys, the mouse and real pastes: the
+  13 cases foamy-bolt's and foamy-weather's `tests/tst_clipboard.qml`
+  kept because the kit had no such test (a paste dropped when the field
+  hides or is disabled, a late result after a caret move or typing, undo
+  and redo of a paste, the caret in a 34 px field, a long paste's scroll,
+  middle-click, maximumLength across pastes, refused pastes keeping the
+  selection, a second Ctrl+V, Shift+Insert of an empty clipboard, typing
+  after a paste as its own undo step, Tab, Shift+Tab and Return). No kit
+  code changed. Plugin change: foamy-bolt and foamy-weather delete
+  `tests/tst_clipboard.qml`, `tests/test_clipboard.py` and their suite and
+  README lines at their next sync.
+
+## 0.13.1 — 2026-11-22
+
+### Added
+- `FoamyDropdown.saveFailed()`: tells the dropdown that its last pick was
+  not saved, so it shows `value` again at once, as
+  `FoamyNumberField.saveFailed()` does for a field. Call it when a save
+  fails without changing `value`. With `FoamyPrefsQueue` that is a save
+  that `save()` refuses before any value is pending: it returns false (a
+  value the schema rejects, a kept invalid stored array, a widget with no
+  bar entry), e.g. `onChanged: function (v) { if (!prefs.save("mode", v))
+  modeDropdown.saveFailed() }`. A CLI save that fails later rolls `value`
+  back, which ends the pick by itself. A queue caller whose dropdown
+  offers only valid values of a non-array field, in a widget with its bar
+  entry, cannot get such a refusal and needs no change. Plugin change:
+  foamy-power's default profile dropdowns (a failed
+  `PowerService.setDefault()` leaves `value` as it was) call `saveFailed()`
+  on the dropdown whose save failed, and only when the failed value equals
+  its `pickedValue`: the function takes no argument, so after two quick
+  picks a failure of the first must not drop the second. DESIGN.md:
+  Choices. `tests/test_features.py`.
+
+### Fixed
+- `FoamyNumberField` and `FoamyTextSettingField` commit on focus-out
+  (broken since they came in, 0.3.2). Moving the focus away (Tab, a click
+  on another field) left a valid draft uncommitted and an invalid one on
+  screen: only Enter saved. The fields commit on `editingFinished` only
+  when the editor has lost the focus, and `SafeTextField.inputActiveFocus`
+  was a binding that still read true inside that handler. It is now an
+  alias of the editor's `activeFocus` (same name, type and change signal),
+  so a focus move commits a valid changed draft once and restores `value`
+  with the error for an invalid one. A field that hides (a settings page
+  that closes while kept alive) ends its edit the same way, since
+  `SafeTextField` now gives up the focus when it hides: a valid changed
+  draft is committed and an invalid one is put back. When the field shows
+  again it shows `value` with no error line, also after a focus-out left
+  one, so a page the user comes back to shows no error for text that is
+  gone. `SafeTextArea.inputActiveFocus` had the same lag and is an alias
+  too. No plugin change is needed; a plugin
+  that reads `inputActiveFocus` in its own `onEditingFinished` now gets
+  false there. `tests/test_features.py`, `tests/test_text_area.py`.
+- `SafeTextField` (since 0.2.0) and `SafeTextArea` (since 0.13.0) never
+  keep half of a surrogate pair at `maximumLength`. A normal
+  `SafeTextField` cut a paste, a longer `text` and a lowered
+  `maximumLength` by UTF-16 unit, so an emoji at the limit left a lone
+  high surrogate at the end (maximumLength 5 and "abcd😀" gave five units
+  ending in 0xD83D). `SafeTextArea` did so for a longer `text` and a
+  lowered `maximumLength` (its paste was already cut by code point). Every
+  cut now drops the whole pair, as the masked field already did. No plugin
+  change is needed. `tests/test_features.py`, `tests/test_masked.py`,
+  `tests/test_text_area.py`.
+- `SafeTextArea` (since 0.13.0) shows its text inside its paddings. The
+  attached `TextArea` left the field scrolled one padding to the side
+  (`contentX` at minus `leftPadding`), so the text sat one padding too far
+  in, and in a right-to-left layout the ends of the lines were cut at the
+  field's edge ("line" showed as "lir", a quiet area's "In place" as "In
+  plac"). It now keeps the horizontal scroll inside the text, as
+  `SafeTextField` does. No plugin change is needed.
+  `tests/test_text_area.py`.
+- `SafeTextField` (since 0.2.0) drops a key typed at `maximumLength`,
+  wherever the caret is, as Qt's `TextInput` and `SafeTextArea` do.
+  Before, the key was kept and the end of the text was cut: typing 8
+  after the first 0 of a full `09:00` time field gave `089:0`, and in a
+  long field the lost end could be out of view. A longer `text` from the
+  caller or an input method is still cut at its end; a masked field
+  already dropped the key. No plugin change is needed.
+  `tests/test_features.py`.
+- `SafeTextField` (since 0.2.0) cuts its text to a `maximumLength` that is
+  lowered while the page is created. A bound `maximumLength` lowered after
+  the editor took its text and before the field's own
+  `Component.onCompleted` (Qt completes in reverse creation order, so a
+  root's or a later sibling's handler runs first) left the whole text,
+  since the field reacts to `maximumLength` changes only once it is
+  complete. `SafeTextArea` already cut the text then. No plugin change is
+  needed. `tests/test_features.py`.
+- `SafeTextField` with `masked: true` (since 0.12.0) tells a screen
+  reader its label. Qt reports no accessible name for a password edit
+  (Qt 6.12 drops `Accessible.name` there), so an "API token" field was
+  announced as an unnamed password field. The masked editor now also gives
+  the field's `Accessible.name` as its description, which Qt keeps. The
+  editors of `SafeTextField` and `SafeTextArea` also pass the field's
+  `Accessible.description` on (it never reached them, so
+  `FoamyNumberField`'s `description` was not read out); a masked field
+  uses its description for the name instead. A field or area with no
+  `Accessible.description` gives its `placeholderText` as the description,
+  as Qt does while nothing sets one, so a screen reader still reads out a
+  placeholder hint (a search field labelled only "Search"). No plugin
+  change is needed. DESIGN.md: Inputs. `tests/test_masked.py`,
+  `tests/test_text_area.py`.
+- `SafeTextField` (since 0.1.0) and `SafeTextArea` (since 0.13.0) give up
+  the keyboard focus when they hide (their own `visible` or a parent's).
+  Qt keeps the active focus on a hidden item, so keys typed after a
+  focused field was hidden still edited text the user could not see. A
+  field hidden while its context menu is open closes the menu, so Esc or
+  the menu's Paste no longer gives the hidden field the focus back.
+  Losing the focus ends the edit as any focus loss does: `editingFinished`
+  comes once, when the field hides, instead of at the next focus move. A
+  plugin that saves on `editingFinished` now saves a hidden field's draft
+  at once (foamy-clock's custom value already ignores a hidden field
+  there); a plugin that shows the field again focuses it again
+  (`focusInput()`). The focus goes to the field's nearest focus scope, not
+  to a `PanelKeyCatcher` in it: a plugin whose panel keys (Esc, arrows)
+  must work right after a field hides moves the focus itself, as
+  foamy-notification-center's search does. `tests/test_text_area.py`.
+- `clipboard.sh` (`FoamyClipboard`, `SafeTextField`, `SafeTextArea`): a
+  read ends at once however its wrapper ends. Before (since 0.1.0), a
+  `FoamyClipboard` destroyed during a read (a closed field, a reload) left
+  `wl-paste` and its pipeline running until the 2 s deadline: Quickshell
+  kills the script with SIGKILL then, which its trap never saw. A TERM in
+  the moment between the start of the read and the trap did the same.
+  Now a small guard process kills the read when the script ends without
+  finishing it, SIGKILL included, also when a stop goes to the script's
+  whole process group, and the TERM, INT and HUP trap is set before the
+  read starts. The exit codes and the output are unchanged; the 2 s
+  deadline stays. No plugin change is needed. `tests/test_clipboard.py`
+  (SIGKILL at the start and mid-read, a stop to the process group),
+  `tests/test_clipboard_reader.py` (a destroyed reader).
+- `FoamyScheduleDay`: a time range is sent once per commit. Before (since
+  0.9.0, when the row moved into the kit), Enter emitted `changed(range)`
+  and the focus loss after it (Tab, a click elsewhere, the other field)
+  emitted the same range again whenever the caller's `value` had not yet
+  caught up. Now the same range is sent again only after an edit of a
+  time field or a change of `value`. Callers that reflect the value at
+  once (`FoamyPrefsQueue`) see no change. No plugin change is needed.
+  `tests/test_schedule.py`.
+- `FoamyNumberField` and `FoamyTextSettingField` (since 0.3.4): a
+  refused paste (too large, timed out, not plain text) replaces the error
+  the line shows for the draft. Before, a field that already showed its
+  draft's error (a number out of range, a `validate` message, after Enter
+  or a focus-out) kept it, so the refused paste said nothing:
+  `SafeTextField` sets `pasteError` without a text change, and the line
+  put the draft's error first. Enter with the draft still invalid shows
+  that error again. `FoamyTextSettingField.pasteFailed`, documented since
+  0.3.4 but never emitted, now comes as `FoamyNumberField`'s does. No
+  plugin change is needed. `tests/test_features.py`.
+- `FoamyScheduleDay` (since 0.9.0) says why a paste into a From or To
+  field was refused (too large, timed out, not plain text: the field's
+  `pasteError`), through `FoamyI18n.t`, in an error line under the row,
+  as `FoamyNumberField` does. The newest refused paste shows, until that
+  field's next edit. Before, the paste just did nothing. The row's root
+  is now a `ColumnLayout` (the row, then the line), so its `spacing` is
+  the gap above the line; no plugin sets it. No plugin change is needed:
+  foamy-train and foamy-zendesk have the three messages in both
+  catalogs. `tests/test_schedule.py`.
+- `FoamyWheelScroll.ensureVisible` (and `FoamySettingsPage.ensureVisible`)
+  shows all of a section that unfolds at the end of the content. Before
+  (since 0.4.0), it placed the section when the section's height changed,
+  before the Flickable's content had grown, so the scroll stopped at the
+  old end of the content: the last pixels of an animated section, or
+  almost all of one that unfolds at once (reduced motion), stayed below
+  the fold. Now it places the section again when the content height
+  changes while it follows. A scroll that is still gliding when the bounds
+  shrink (a popup body that grows to fit its content does so after the
+  content grew) is aimed inside the new bounds again, so the view never
+  ends past the end of its content; the glide's end used to be clamped
+  only when it started, which in foamy-train's settings left the page
+  337 px past its end after "Use a weekly schedule" was switched on. This
+  also holds for a wheel notch. No plugin change is needed.
+  `tests/test_wheel.py`.
+- `FoamyDropdown`: a failed save that does not change `value` no longer
+  leaves the unsaved pick on show. Before (since 0.2.0), the trigger kept
+  showing the pick (`shownValue`) for up to `pickHoldMs` (10 s) next to
+  the save's error, and the caller had no way to drop it. A caller whose
+  failed save does not change `value` (foamy-power's default profiles, a
+  `FoamyPrefsQueue` save that `save()` refuses) calls the new
+  `saveFailed()` on the failure (see Added).
+  `tests/test_features.py`.
+- `FoamyDropdown` (since 0.1.0) closes its list when it is disabled (its
+  own `enabled` or a parent's), and `open()` and `toggle()` open no list
+  while it is disabled. The list lives in the window's overlay, outside
+  the disabled tree, so a list left open when the dropdown was disabled (a
+  settings page that starts saving, a panel busy with a drag) still took
+  Enter and a click, and the pick reached `onChanged`; a panel's `open()`
+  on a disabled dropdown opened a working list too. No plugin change is
+  needed; a plugin that refuses such a pick itself (foamy-monitor) can
+  drop that once it syncs. `tests/test_features.py`.
+- `FoamyAction`, `FoamyButton` and `FoamyPanelFooter` tooltips (the
+  footer's `statusTooltip`): at most `Style.space(320)` wide, as the host
+  caps its own long tooltips, and a few lines high. Before (since 0.1.0
+  for `FoamyAction`, 0.4.0 for the other two), the host's `PanelToolTip`
+  was as wide as its text and wrapped only under a cap, so a long
+  `tooltipText` or `statusTooltip` (a folder path, an app's name, an
+  error's detail) spread over the whole popup. Now a long text wraps in
+  a tooltip-sized box, a word with no break (a name typed without spaces)
+  breaks anywhere, and the shown text is cut to 3 lines of 200 characters
+  with a visible "…" (`FoamyText.cap()`), so a 4096-byte path no longer
+  fills the popup's height. Short labels keep their own width and text.
+  Where the tooltip names the control, its `Accessible.name` keeps the
+  whole text: a `FoamyAction`, and a `FoamyButton` without text. A
+  `FoamyButton` with text is named by its text and the footer's status
+  by `status`, so a screen reader reads neither tooltip, as before. The
+  three components now depend on `FoamyText`, so a plugin's next sync
+  adds `kit/FoamyText.js` where it was not selected yet; no plugin change
+  is needed.
+  `tests/test_features.py`.
+- `foamy_helper::fs::read_file_limited` (since 0.5.0): the error for a file
+  over the limit lost its `io::TooLarge` payload when the path was added to
+  the message, so `io::is_over_limit` was false for it and a helper could
+  not tell "too large" from other read errors. The error now keeps the
+  payload as its source and `io::is_over_limit` also looks at the source,
+  so it is true; the message (`cannot read <path>: input is larger than N
+  bytes`) and the kind (`InvalidData`) are unchanged. No source change is
+  needed; a helper may now use `is_over_limit` on `read_file_limited`'s
+  error. `kit/rust/foamy-helper/src/fs.rs` (test
+  `bounded_file_reads_refuse_links_and_special_files`).
+- `foamy_helper::lock::runtime_dir` (since 0.5.0) treats a shared
+  `XDG_RUNTIME_DIR` as unset. Before, only `<base>/<plugin>` was checked:
+  with `XDG_RUNTIME_DIR` set to `/tmp` or another directory other users
+  can write (a session without pam_systemd), another local user could
+  create `<base>/<plugin>` first, and `runtime_dir` then failed with
+  `PermissionDenied` or `InvalidInput` instead of the documented
+  `NotFound`, so a caller could not tell it from a broken directory. Now
+  the base must be the user's own directory, closed to everyone else and
+  not a symlink, as the XDG Base Directory spec requires, or `runtime_dir`
+  (and `try_runtime_lock`) returns `NotFound` before it creates anything,
+  so a caller can fall back. No source change is needed. foamy-todoist
+  and foamy-zendesk do not fall back: in such a session they now answer
+  `LOCK_UNAVAILABLE` for every locked operation, as they did before only
+  once another user had taken the directory; foamy-power, which checks
+  its own base this way, falls back to its cache directory.
+  `kit/rust/foamy-helper/src/lock.rs` (test
+  `a_shared_runtime_base_counts_as_unset`).
+- `foamy_helper::json::run` (since 0.9.0): the reply was marked as printed
+  before it was written. A panic in another thread at that moment made the
+  panic hook print nothing and exit 101 while the reply was still being
+  written, so the caller got no JSON or a cut-off line. The mark and the
+  write now share one lock with the panic hook: a panic during the write
+  waits until the whole line is out, and `run` then returns 101 too, so
+  the helper exits 101 without a second reply whether the hook or `main`
+  ends the process. No source change is needed.
+  `kit/rust/foamy-helper/src/json.rs` (test
+  `a_panic_while_the_reply_is_written_waits_for_it`).
+- `foamy_helper::favicon` (since 0.5.2): a set but empty or relative
+  `XDG_CACHE_HOME` was used as a relative cache directory, so the helper
+  copied the browser's icon into `foamy/browser-favicons/` under its
+  working directory and then replied `error` (a relative path has no
+  `file://` URI); an empty or relative `XDG_CONFIG_HOME` made it look for
+  browser profiles relative to the working directory. `Dirs::from_env` now
+  treats an empty or relative XDG variable as unset, as the XDG Base
+  Directory spec says (`~/.cache`, `~/.config`), and `resolve` refuses a
+  relative cache or browser profile directory (a relative `HOME`, or a
+  caller's `Dirs`) with the same `error` reply before it reads or writes
+  anything. No source change is needed.
+  `kit/rust/foamy-helper/src/favicon/tests.rs` (test
+  `xdg_dirs_must_be_absolute`).
+- `foamy_helper::favicon` cache (since 0.5.2): a cached icon with a
+  modification time in the future counted as fresh, so after the clock was
+  set back an old icon stayed in use until the clock passed its time plus
+  24 hours. Such a file is now stale and the icon is looked up again.
+  When the cache is full, such files are removed first and the icon just
+  written is always kept; before, a cache full of them made the helper
+  remove each new icon at once and reply `found` with a file that no
+  longer existed. No source change is needed.
+  `kit/rust/foamy-helper/src/favicon/tests.rs` (tests
+  `only_a_cached_icon_younger_than_a_day_is_reused`,
+  `a_new_icon_outlives_a_full_cache_of_files_from_the_future`,
+  `prune_keeps_the_icon_just_written`).
+- `tests/kit-check.sh` (generated from `tools/kit-check.sh.in`) names a
+  `native.pin` checksum line for a file other than `bin/x86_64/<binary>`
+  and `bin/aarch64/<binary>`: "`<crate>/native.pin lists unexpected file
+  <path>`", the message `check.sh` has given since 0.5.0. Before, it
+  ignored such a line and failed the pin only through the notices check,
+  without the reason. Plugins get the new check at their next sync.
+  `tests/test_native.py`.
+- `tests/validate.sh` qmllint check (since 0.9.0): when qmllint leaves no
+  readable report, the failure gives qmllint's exit code and the read
+  error ("`qmllint wrote no JSON report (exit 5): [Errno 2] No such file
+  or directory: …`"). Before, a full `/tmp` or a crashed qmllint looked
+  like a plain lint failure. The oxlint, ruff and shellcheck checks give
+  the tool's exit code the same way when it prints no JSON report
+  ("`oxlint produced no JSON report (exit 9)`"). No plugin change is
+  needed. `tests/test_validate.py`.
+- `tests/validate.sh` oxlint check (since 0.9.0): a local
+  `tests/lint/oxlintrc.json` must list `"../../.oxlintrc.json"` in its
+  `"extends"` array. Before, the name anywhere in the file passed (a
+  comment, `ignorePatterns`, an `extends` string), and such a file replaced
+  the kit's rules. The file is read as oxlint reads it (comments and
+  trailing commas allowed); one that does not parse fails with "is not
+  JSON" and the parse error. No plugin carries a local oxlintrc.json today.
+  `tests/test_validate.py`.
+- `preview/render.py --trio` (since 0.5.2) keeps each render's log in the
+  output dir: `render-before.log` and `render-after-<host>.log`. Before,
+  a failed render printed the path of a `render.log` inside the trio's
+  temporary work dir, which the trio then removed. `render.render()` takes
+  a new optional `log` path (default `<out>/render.log`, as before).
+  README.md: Before / after trio. `tests/test_trio.py`.
+- `preview/harness.py` (since 0.5.2): a private dbus-daemon that exits, or
+  that does not create its socket within 2 s, now stops `Run.start()` and
+  `Run.start_buses()` with `SystemExit` naming the cause, and the daemon is
+  stopped. Before, the run went on with a dead bus address and a later
+  D-Bus step failed with an unrelated error. A missing `dbus-daemon` still
+  leaves the dead address, as documented. `tests/test_harness.py`.
+- `preview/harness.py` `Run.stop()` (since 0.1.0) and
+  `hostenv.ProcessGroup.stop()` (since 0.9.0) also end a helper that leads
+  a process group of its own. A helper that a plugin runs under coreutils
+  `timeout` (FoamyNative's documented call) is outside qs's group, and
+  Quickshell does not end it when qs stops, so it ran on after the test
+  until its own deadline (30 s in FoamyNative's example). Now `stop()`
+  also kills every process left in qs's session (the leader's, for
+  `ProcessGroup`) and returns once none is left; only a child that makes
+  its own session (`setsid`) is outside it. No plugin change is needed.
+  README.md: Preview, Test helpers for plugins. `tests/test_harness.py`,
+  `tests/test_helpers.py`.
+- `preview/hostenv.py` `check()` (since 0.9.0) fails when `OMARCHY_PATH/bin`
+  resolves outside the private tree's parent as a path. Before, a string
+  prefix let `/tmp/xy/bin` pass for `/tmp/x`. No plugin change is needed.
+  `tests/test_helpers.py`.
+- `preview/hostenv.py` `isolate()` (since 0.9.0): a test that isolates
+  its environment with `isolate()` alone can no longer run a host
+  command. It kept the caller's `OMARCHY_PATH` (the installed
+  `/usr/share/omarchy` in an Omarchy session) and the `omarchy-*` commands
+  in `/usr/bin`, so a host script reached through `OMARCHY_PATH` or by
+  name ran for real (`/usr/bin/omarchy-shell` finds the live shell from
+  `OMARCHY_PATH` and `XDG_RUNTIME_DIR`), and `check()` passed such an env
+  although it is documented to fail when `OMARCHY_PATH/bin` is not the
+  stubs. Now `OMARCHY_PATH` is a private tree in `base` (the host's
+  `shell/` and `default/` only, as `make()`'s), every `omarchy`/`omarchy-*`
+  command on `PATH` or in Omarchy's bin dirs is a stub in its `bin/`,
+  first on `PATH`, that logs the call to `<base>/host-commands.log` and
+  exits 127, and `check()` fails for an env whose `OMARCHY_PATH` is a host
+  tree. A test that needs a host command gives it a stand-in (`make()`, or
+  its own directory in front of `PATH`). No plugin change is needed.
+  README.md: Test helpers for plugins. `tests/test_helpers.py`.
+- `preview/hostenv.py` `clipboard_fakes()` (since 0.9.0): the stand-in
+  `timeout` changes only clipboard.sh's read. Before, it turned every
+  `timeout --signal=KILL 2s …` on the test's `PATH` into 60 s, so a
+  plugin command with the same deadline (foamy-menu's launcher probe,
+  `timeout --signal=KILL 2s bash -lc …`) passed when it was too slow, and
+  a test of that deadline waited 60 s. Now only `timeout --signal=KILL 2s
+  bash <clipboard.sh> _read …` gets 60 s (outside the deadline modes);
+  every other call keeps its own deadline. A plugin test that works
+  around it (foamy-menu's guard probe uses 3 s) can use 2 s again.
+  README.md: Test helpers for plugins. `tests/test_clipboard.py`.
+- `preview/compare.py` (since 0.5.2) exits 2 ("unreadable") with the reason
+  for a damaged PNG: a header cut short, a chunk that runs past the end of
+  the file, image data shorter than its rows, or a row filter type above 4.
+  Before, these ended in a traceback with exit 1 ("different"), or a filter
+  type 5-255 was decoded as no filter. Bytes after the `IEND` chunk are
+  ignored, as before. No plugin change is needed. `tests/test_compare.py`.
+- `preview/compare.py` (since 0.5.2) inflates no more image data than the
+  picture's rows need. Before, it inflated all of it before it checked
+  the length, and it trusted any width and height in the header, so a PNG
+  of a few hundred KiB could take gigabytes of memory. Now a PNG whose
+  image data runs on past its rows, or whose header declares more than a
+  4096 x 4096 RGBA picture (the kit's largest render, a 1920x1080 screen
+  at scale 2, is 3840 x 2160), is unreadable (exit 2) before the rest is
+  inflated; before, data past the rows was ignored. A stream that does
+  not end after the rows is unreadable, as before. No plugin change is
+  needed. README.md: Preview. `tests/test_compare.py`.
+
+### Changed
+- `REVIEW.md`, section 6 "Test the behavior": it now says what a test must
+  protect, asks that every new or changed test is seen failing with the
+  behavior broken, lists the tests not to add (source text as a stand-in
+  for behavior, a mirror of the implementation, a repeat of a kit test in a
+  plugin, a test that cannot fail), and says that a new test file runs in
+  `tests/suite.sh` in the same change. The review block that sync keeps in
+  each plugin's `AGENTS.md` gains one sentence that sends an agent to that
+  section before it adds or changes a test. `check.sh` and
+  `tests/kit-check.sh` expect the new block after the next sync. No plugin
+  code changes.
+- README.md, Preview: reads of the preview's scope inside the `body`
+  Component lint clean when `preview/Preview.qml` starts with `pragma
+  ComponentBehavior: Bound`: `preview.…` and `preview.popup.…` do, a bare
+  `popup.…` stays `unqualified`. README said no form was clean there. The
+  demo plugin's preview, with the pragma, has no `unqualified` finding
+  left and renders the same. No plugin change is needed; a preview that
+  adds the pragma drops the baseline entries it ends
+  (`tests/validate.sh --update-baseline qmllint`).
+
+### Upgrading
+- `kit/rust` changed (the five `foamy_helper` items above): a plugin with a
+  native helper rebuilds it after the sync (`kit/native/build-native.sh .`)
+  and commits the new binaries and `native.pin`; until then `check.sh`,
+  `tests/kit-check.sh` and `--verify` report the binaries stale. No call
+  site changes, and `foamy-helper`'s version stays the same.
+- foamy-power calls `FoamyDropdown.saveFailed()` when a default profile
+  save fails (see Added). The text field items above ask a plugin to act
+  only in the cases they name (a hidden field shown again, panel keys
+  right after a field hides).
+- The sync replaces `REVIEW.md` and the review block in `AGENTS.md` (see
+  Changed). Nothing else in a plugin changes for it.
+
+## 0.13.0 — 2026-11-19
+
+### Added
+- Click-away (`FoamyClickAway`): a click on space that does nothing in a
+  Foamy popup takes the keys from a focused text field (`SafeTextField`,
+  `SafeTextArea`, any `TextInput` or `TextEdit`), which ends its edit
+  (`editingFinished`), and gives them to its key home: the nearest
+  ancestor's `foamyKeyHome` (FoamyPopup's body: `focusTarget`, the body
+  item while that is the default; `FoamySettingsPage`: the page, so Esc
+  still goes back). It lies under the content, so rows, buttons and fields
+  keep their clicks, a drag on empty space still flicks and the wheel
+  still scrolls. FoamyPopup puts one under its body; `FoamyWheelScroll`
+  one in its Flickable's content item, covering the view (`clickAway`,
+  default true; `SafeTextArea`'s own is off) and says `spaceClicked` on
+  each click there. No plugin change is needed. DESIGN.md: Click-away.
+  `tests/test_click_away.py`.
+- `FoamyHeroBand` field mode: `field` (a caller's item, normally a
+  `SafeTextField`), `fieldOrigin` (the header action it grows from) and
+  `fieldOpen`. Opening, the field grows from the action's rectangle to the
+  full width between the side paddings, in the title row's slot, and the
+  title row and the buttons fade out; closing reverses it
+  (`FoamyMotion.grow`, `fadeOut`, `fadeIn`; instant under reduced motion;
+  mirrored in RTL). The band's height never changes, and a hero stays in
+  place. The band sets the field's text to `FoamyStyle.font.title`, the
+  size of the title it covers.
+  While the field is open, `buttonsActive` is false: the buttons take no
+  pointer input or focus, `settingsHasCursor`/`menuHasCursor` light
+  nothing and the ⋯ menu closes and won't open. `fieldShown` and
+  `fieldProgress` expose the state and the animation; keys stay the
+  caller's. `menuHasCursor` is now a property of the band instead of an
+  alias (same use). The field takes pointer input and focus only while
+  `fieldOpen`: closing, it is inert at once and drops the active focus,
+  so a click on the fading field can't take the focus back and no key
+  edits the hidden text. Field mode is for bands with a title row: a
+  `centered` band ignores `fieldOpen` (its title is under the hero).
+  DESIGN.md: one field at a time, the band height is fixed, "+" sits left
+  of Search. `tests/test_band_field.py`.
+- `SafeTextField.runs`: an array of `{text, color}` whose texts join to the
+  field's text. The field then draws each run in its colour over its own
+  glyphs (same font, each run placed where the editor puts its first
+  character and on the editor's baseline, so a Latin run next to CJK text
+  doesn't jump up; clipped where the editor clips), aligned while the field
+  scrolls, with the caret still drawn. A run whose colour is missing or
+  not one Qt can read ("bogus") takes the field's `color`. Runs that don't
+  match the text (also during an edit, before the caller updates them),
+  that the editor lays out other than as one piece (mixed directions,
+  letters joined across runs), while text is selected (a run cut at the
+  selection would lose its shaping) or while an input method composes (its
+  preedit shows only in the editor) give the plain field (`runsShown` says
+  which); no position past the text's end is ever asked for. A masked
+  field ignores them. The field's `color` is now its own property (same
+  use). `tests/test_text_runs.py` compares the styled field's pixels with a
+  plain field's, in Arabic, mixed Latin and CJK and during a composition
+  too (with `tests/fixtures/fake-ime`, a test-only QML module it builds
+  with moc and g++), and fails on Qt's "out of range" warning.
+- `SafeTextArea`: the multi-line sibling of `SafeTextField`. Paste goes
+  through `FoamyClipboard` with line breaks kept (16 KiB, no NUL, 2 s
+  deadline, a late result dropped); `maximumLength` (typing at the limit
+  drops the key, a paste is cut to fit), word wrap, `minimumHeight` and
+  `maximumHeight` (it scrolls past it, following the caret, wheel through
+  `FoamyWheelScroll`), `placeholderText`, `translate`, the accessible name,
+  `textEdited`, `editingFinished` on focus loss, and the `keyPressed` hook.
+  Enter and Shift+Enter insert a newline. `tests/test_text_area.py`.
+- `FoamyStyle.controlPaddingY` (6): the padding above and below the text
+  of a multi-line field.
+- `clipboard.sh clipboard|primary multiline` and
+  `FoamyClipboard.multiline`: line breaks are kept as `\n` (CR LF, CR,
+  U+2028 and U+2029 each become one) instead of turning into spaces. The
+  same bounds; any other extra argument is refused (exit 2).
+  `hostenv.clipboard_fakes()` has a `breaks` mode.
+- FoamyIcon: `calendar-range`, `flag`, `target` and `text` (Lucide
+  1.65.0, lucide-static), 122 names.
+- `FoamyHeroBand.compactTrailing` (`FoamySettingsHeader.trailing`): icon
+  actions at the compact band's trailing end, after "Saving…", for a
+  sub-view built like the settings page (an editor page's "Open in …").
+  The band keeps its height. `tests/test_band.py`.
+- `SafeTextField.quiet` and `SafeTextArea.quiet`: text edited in place (an
+  editor's title or description that reads as text). At rest the field
+  has no fill and no border; hover, the cursor (`hasCursor`) and the focus
+  show the usual field. The border keeps its width, so the text doesn't
+  move. DESIGN.md, "Inputs". `tests/test_text_area.py`.
+
+### Fixed
+- `SafeTextField` placeholder colour (since 0.1.0) and `SafeTextArea`'s:
+  `FoamyPalette.mutedText` instead of `Qt.darker(foreground, 1.6)`, which
+  in a light theme came out darker than the text itself. The placeholder
+  now reads as a hint in light and dark themes.
+- `FoamySettingsPage` focus follow with a `SafeTextArea`: the page now
+  scrolls to the area's box. Before, it measured the area's inner editor,
+  which is as tall as the whole text, and scrolled a field that already
+  showed. The area says so with its new read-only `scrollsItself`, so the
+  page needs no `SafeTextArea` in its sync set. `tests/test_wheel.py`, and
+  `tests/test_sync_check.py` now fails a component that names a kit type
+  its deps don't sync.
+- `SafeTextField` and `SafeTextArea`: opening the field's own context menu
+  (a right-click) no longer emits `editingFinished`. The menu takes the
+  focus, so a caller that saves and hides the field on `editingFinished`
+  (an editor's date field) hid it under the menu, and the menu's Paste
+  was refused because the field was hidden. Now the edit goes on while the
+  menu is open; `editingFinished` comes when the menu closes without
+  giving the focus back (a press elsewhere), once, and not at all when
+  the focus returns to the field (Esc, Paste). `tests/test_text_area.py`.
+- `FoamyMenu` keeps the keyboard's entry in view: in a menu taller than
+  its room, Up, Down, Home, End, opening from the keyboard and leaving or
+  entering a submenu scroll the least that shows the entry, so Enter never
+  picks an entry the user can't see. The wheel scrolls as before. Only a
+  pointer that moved takes the highlight: rows scrolling under a resting
+  pointer no longer replace the keys' entry. `tests/test_menu.py`.
+
+## 0.12.1 — 2026-11-19
+
+### Fixed
+- `foamy_helper::io::read_stdin_limited` ends at the helper's run budget
+  (`process::set_run_budget`): a caller that wrote its request but never
+  closed standard input kept the helper waiting with no end. The read now
+  waits in `poll` for at most the time left and fails with kind `TimedOut`.
+  Without a run budget it reads as before.
 
 ### Added
 - foamy-kit is the home repository for agent work across the plugins.
@@ -12,6 +1683,18 @@
   and plugins that were never pushed are not checked.
 - The `omarchy-marketplace-plugin-update` skill, in `.agents/skills/` with a
   `.claude/skills/` link. Submissions target the `main` merge commit.
+
+### Changed
+- `REVIEW.md`, section 5 "Review security at the actual sink": never ship
+  an editable `TextInput`, or a `TextField` built on it. Qt reads the
+  whole clipboard text on the UI thread, with no byte cap or deadline, on
+  every clipboard change to update `canPaste`, with no paste gesture, so
+  a bounded paste alone does not protect the shell (the marketplace
+  review of Foamy Lock, cited in the guide's evidence table). Use
+  `SafeTextField`, or a read-only `TextInput` that the plugin edits
+  itself (foamy-lock's password field), and paste through
+  `FoamyClipboard`. The sync replaces `REVIEW.md` in each plugin; a
+  plugin that ships an editable Qt text input changes it.
 
 ## 0.12.0 — 2026-11-16
 

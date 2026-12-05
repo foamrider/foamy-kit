@@ -11,7 +11,9 @@ import "plugin/kit"
 // screen: at most three buttons top right, trailing in priority order,
 // Settings into the ⋯ menu when overflowing, the menu as an in-card overlay
 // anchored to the ⋯ button's trailing edge (LTR and RTL), single-cursor
-// keyboard navigation, submenus, Esc, press outside, focus restore.
+// keyboard navigation, submenus, Esc, press outside, focus restore; a menu
+// taller than its room keeps the keyboard's entry in view (the least
+// scroll), while the wheel and hover leave the scroll and the entry alone.
 ShellRoot {
   id: shell
   readonly property string host: Quickshell.env("FOAMY_HOST")
@@ -45,6 +47,9 @@ ShellRoot {
   MockBar {
     id: bar
   }
+  FoamyWait {
+    id: wait
+  }
 
   property int searchClicks: 0
   property int clearClicks: 0
@@ -68,6 +73,9 @@ ShellRoot {
         property alias noSettings: noSettings
         property alias catcher: catcher
         property alias rowBelow: rowBelow
+        property alias longMenu: longMenu
+        property alias longButton: longButton
+        property alias rowMenu: rowMenu
         // Synthetic keys and clicks go to the window the card is in.
         property alias ev: bodyEvent
         TestEvent {
@@ -198,6 +206,111 @@ ShellRoot {
             height: 10
             focus: true
           }
+          // A row's ⋯ inside a cursor surface, which is a bordered surface
+          // of its own: its menu still belongs to the card.
+          FoamyCursorSurface {
+            width: parent.width
+            height: 40
+            FoamyAction {
+              id: rowButton
+              anchors.right: parent.right
+              iconName: "ellipsis"
+            }
+          }
+          // A fixed room, shorter than the long menu: the menu scrolls.
+          Item {
+            id: longHost
+            width: parent.width
+            height: 220
+            FoamyAction {
+              id: longButton
+              anchors.right: parent.right
+              iconName: "ellipsis"
+            }
+          }
+        }
+        FoamyMenu {
+          id: rowMenu
+          anchorItem: rowButton
+          FoamyMenuItem {
+            text: "Row entry"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "The current choice"
+            iconName: "check"
+            checked: true
+          }
+          FoamyMenuItem {
+            text: "Pick one"
+            iconName: "check"
+            FoamyMenuItem {
+              objectName: "subFirst"
+              text: "First"
+              iconName: "check"
+            }
+            FoamyMenuItem {
+              text: "Second"
+              iconName: "check"
+              checked: true
+            }
+          }
+        }
+        FoamyMenu {
+          id: longMenu
+          anchorItem: longButton
+          host: longHost
+          FoamyMenuItem {
+            text: "Entry 1"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            separator: true
+          }
+          FoamyMenuItem {
+            text: "Entry 2"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 3"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 4"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 5"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 6"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 7"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 8"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 9"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 10"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 11"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Entry 12"
+            iconName: "check"
+          }
         }
       }
     }
@@ -236,8 +349,60 @@ ShellRoot {
           FoamyMenuItem {
             text: "Four"
             iconName: "check"
+          },
+          FoamyMenuItem {
+            text: "More"
+            iconName: "check"
+            FoamyMenuItem {
+              text: "Only"
+              iconName: "check"
+            }
           }
         ]
+      }
+    }
+  }
+
+  // A button low in its card, with room above for its menu but not below:
+  // the menu opens above and the card keeps its height.
+  FoamyPopup {
+    id: lowPopup
+    anchorItem: sim.anchor
+    bar: bar
+    open: false
+    centerOnBar: true
+    body: Component {
+      Column {
+        property alias menu: lowMenu
+        width: FoamyStyle.popupWidth
+        Item {
+          width: parent.width
+          height: FoamyStyle.rowHeight * 12
+        }
+        FoamyAction {
+          id: lowButton
+          iconName: "ellipsis"
+        }
+        FoamyMenu {
+          id: lowMenu
+          anchorItem: lowButton
+          FoamyMenuItem {
+            text: "One"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Two"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Three"
+            iconName: "check"
+          }
+          FoamyMenuItem {
+            text: "Four"
+            iconName: "check"
+          }
+        }
       }
     }
   }
@@ -355,7 +520,6 @@ ShellRoot {
       var search = nc.shownTrailing[0]
       search.grabToImage(function (result) {
         result.saveToFile(Quickshell.env("FOAMY_OUT") + "/check-search.png")
-        console.log("FOAMY PNGCHECK check-search.png")
         step3c.start()
       })
     }
@@ -418,6 +582,19 @@ ShellRoot {
       nc.openMenu(true)
       ev.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
       check(!menu.opened, "Esc closes")
+      // j and k move like Down and Up, Tab leaves the menu, Space activates.
+      body.catcher.forceActiveFocus()
+      nc.openMenu(true)
+      ev.keyClick(Qt.Key_J, Qt.NoModifier, -1)
+      eq(menu.currentIndex, 1, "j moves down like Down")
+      ev.keyClick(Qt.Key_K, Qt.NoModifier, -1)
+      eq(menu.currentIndex, 0, "k moves up like Up")
+      ev.keyClick(Qt.Key_Tab, Qt.NoModifier, -1)
+      eq([menu.opened, body.catcher.activeFocus], [false, true], "Tab closes the menu and gives the focus back (opened, catcher focus)")
+      nc.openMenu(true)
+      ev.keyClick(Qt.Key_End, Qt.NoModifier, -1)
+      ev.keyClick(Qt.Key_Space, Qt.NoModifier, -1)
+      eq(shell.settingsClicks, 2, "Space activates the entry like Enter")
       // Pointer: open from a click selects nothing; hover moves the one cursor.
       ev.mouseClick(nc.menuButton, nc.menuButton.width / 2, nc.menuButton.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
       check(menu.opened && menu.currentIndex === -1, "click opens without a highlight")
@@ -437,52 +614,256 @@ ShellRoot {
       // Capture the open menu for screenshots (Snooze under the pointer).
       card.grabToImage(function (result) {
         result.saveToFile(Quickshell.env("FOAMY_OUT") + "/menu.png")
-        // A press outside the menu closes it and doesn't reach the row below.
-        var presses = body.rowBelow.children[0].presses
-        ev.mouseClick(body.rowBelow, 10, body.rowBelow.height - 10, Qt.LeftButton, Qt.NoModifier, -1)
-        check(!menu.opened, "press outside closes")
-        eq(body.rowBelow.children[0].presses, presses, "the press doesn't reach what is under the menu")
-        // A click on ⋯ while open closes it (toggle).
-        nc.openMenu(false)
-        ev.mouseClick(nc.menuButton, nc.menuButton.width / 2, nc.menuButton.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
-        check(!menu.opened, "⋯ toggles the menu closed")
-        // Closing the popup body (hidden header) closes the menu.
-        nc.openMenu(true)
-        nc.visible = false
-        check(!menu.opened, "hiding the header closes the menu")
-        nc.visible = true
-        // Short card: grows for the menu, shrinks after.
-        shell.shortBefore = shortPopup.cardItem.height
-        shortPopup.bodyItem.openMenu(true)
-        step5.start()
+        // Raised: the same menu over a shadow on a clearer fill (the
+        // Python side compares the two shots around the panel's box).
+        menu.raised = true
+        var p = menu.panel.mapToItem(card, 0, 0)
+        console.log("FOAMY NOTE panel " + JSON.stringify([p.x, p.y, menu.panel.width, menu.panel.height, card.width]))
+        card.grabToImage(function (raised) {
+          raised.saveToFile(Quickshell.env("FOAMY_OUT") + "/menu-raised.png")
+          menu.raised = false
+          shell.afterRaised()
+        })
       })
     }
+  }
+  function afterRaised() {
+    var body = popup.bodyItem
+    var nc = body.nc
+    var menu = nc.menu
+    var card = popup.cardItem
+    // A press outside the menu closes it and doesn't reach the row below.
+    var presses = body.rowBelow.children[0].presses
+    ev.mouseClick(body.rowBelow, 10, body.rowBelow.height - 10, Qt.LeftButton, Qt.NoModifier, -1)
+    check(!menu.opened, "press outside closes")
+    eq(body.rowBelow.children[0].presses, presses, "the press doesn't reach what is under the menu")
+    // A click on ⋯ while open closes it (toggle).
+    nc.openMenu(false)
+    ev.mouseClick(nc.menuButton, nc.menuButton.width / 2, nc.menuButton.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+    check(!menu.opened, "⋯ toggles the menu closed")
+    // Closing the popup body (hidden header) closes the menu.
+    nc.openMenu(true)
+    nc.visible = false
+    check(!menu.opened, "hiding the header closes the menu")
+    nc.visible = true
+    // Short card: grows for the menu, shrinks after. The card's height
+    // follows the menu's reserve over a few frames: wait for the end state.
+    shell.shortBefore = shortPopup.cardItem.height
+    var band = shortPopup.bodyItem
+    var shortMenu = band.menu
+    var shortCard = shortPopup.cardItem
+    var grown = function () {
+      return shortCard.height > shell.shortBefore + 40
+    }
+    var fits = function () {
+      return near(shortMenu.panel.height, shortMenu.overlayItem.naturalHeight)
+    }
+    var inside = function () {
+      return shortMenu.panel.mapToItem(shortCard, 0, 0).y + shortMenu.panel.height <= shortCard.height
+    }
+    band.openMenu(true)
+    wait.waitFor(function () {
+      return grown() && fits() && inside()
+    }, 5000, function () {
+      check(grown(), "a short card grows for the menu " + shell.shortBefore + " -> " + shortCard.height)
+      check(fits(), "the menu fits without scrolling " + shortMenu.panel.height + " / " + shortMenu.overlayItem.naturalHeight)
+      check(inside(), "and stays inside the card")
+      // A shorter level (a submenu) doesn't shrink the grown card under
+      // the open menu (a shrink would show within half a second).
+      var grownHeight = shortCard.height
+      shortMenu.activate(shortMenu.entries.length - 1)
+      check(shortMenu.inSubmenu, "the short menu's submenu opened")
+      wait.waitFor(function () {
+        return shortCard.height < grownHeight - 1
+      }, 500, function (shrank) {
+        check(!shrank, "a shorter submenu keeps the grown card " + [grownHeight, shortCard.height])
+        shortMenu.leaveSubmenu()
+        shortCard.grabToImage(function (shot) {
+          shot.saveToFile(Quickshell.env("FOAMY_OUT") + "/menu-short.png")
+          band.closeMenu()
+          wait.waitFor(function () {
+            return near(shortCard.height, shell.shortBefore)
+          }, 5000, function (ok) {
+            check(ok, "the card shrinks back after " + shortCard.height)
+            // Capped: the card grows by at most maxGrowHeight of menu,
+            // and the rest of the menu scrolls.
+            shortMenu.maxGrowHeight = FoamyStyle.rowHeight * 3
+            band.openMenu(true)
+            // Wait for the end state: the card grown and no longer moving.
+            var lastHeight = -1
+            wait.waitFor(function () {
+              var settled = shortCard.height > shell.shortBefore + 10 && Math.abs(shortCard.height - lastHeight) < 0.5
+              lastHeight = shortCard.height
+              return settled
+            }, 5000, function (grewSome) {
+              check(grewSome && shortCard.height < shell.shortBefore + shortMenu.overlayItem.naturalHeight - 20 && shortMenu.panel.height < shortMenu.overlayItem.naturalHeight - 1, "a capped growth: the card grows less, the menu scrolls " + [shortCard.height, shell.shortBefore, shortMenu.panel.height, shortMenu.overlayItem.naturalHeight])
+              band.closeMenu()
+              shortMenu.maxGrowHeight = FoamyStyle.rowHeight * 9
+              wait.waitFor(function () {
+                return near(shortCard.height, shell.shortBefore)
+              }, 5000, function () {
+                // Room above, none below: above, and no growth.
+                shortPopup.open = false
+                lowPopup.open = true
+                wait.waitFor(function () {
+                  return lowPopup.bodyItem && lowPopup.cardItem && lowPopup.cardItem.height > FoamyStyle.rowHeight * 12
+                }, 5000, function () {
+                  var lowCard = lowPopup.cardItem
+                  var lowBefore = lowCard.height
+                  var low = lowPopup.bodyItem.menu
+                  low.open(true)
+                  wait.waitFor(function () {
+                    return low.opened && low.panel.height > 0
+                  }, 5000, function () {
+                    var button = low.anchorItem.mapToItem(lowCard, 0, 0)
+                    var panel = low.panel.mapToItem(lowCard, 0, 0)
+                    check(near(lowCard.height, lowBefore) && panel.y + low.panel.height <= button.y + 1 && near(low.panel.height, low.overlayItem.naturalHeight), "room above: the menu opens above, the card keeps its height " + [lowBefore, lowCard.height, panel.y, low.panel.height, button.y])
+                    low.close()
+                    lowPopup.open = false
+                    shortPopup.open = true
+                    step7.start()
+                  })
+                })
+              })
+            })
+          })
+        })
+      })
+    })
   }
 
   property real shortBefore: 0
+
+  // The long menu's Flickable and the shown row of entry i.
+  function scrollerOf(menu) {
+    for (var i = 0; i < menu.panel.children.length; i++)
+      if (menu.panel.children[i].objectName === "foamyMenuScroller")
+        return menu.panel.children[i]
+    return null
+  }
+  function rowOf(menu, index) {
+    var list = scrollerOf(menu).contentItem.children[0]
+    for (var i = 0; i < list.children.length; i++) {
+      var row = list.children[i]
+      if (row.objectName === "foamyMenuRow" && row.index === index)
+        return row
+    }
+    return null
+  }
+  // "" when entry i shows whole in the menu's view; else where it is.
+  function shown(menu, index) {
+    var view = scrollerOf(menu)
+    var row = rowOf(menu, index)
+    if (!row)
+      return "no row " + index
+    var top = row.mapToItem(view, 0, 0).y
+    return top >= -0.5 && top + row.height <= view.height + 0.5 ? "" : "row " + index + " at " + top + ".." + (top + row.height) + " of " + view.height
+  }
+  // Entry i's bottom on the view's bottom edge: the least scroll down.
+  function onBottom(menu, index) {
+    var view = scrollerOf(menu)
+    var row = rowOf(menu, index)
+    return near(row.mapToItem(view, 0, row.height).y, view.height)
+  }
+
+  // A menu taller than its room: each keyboard move keeps its entry in
+  // view, with the least scroll; the wheel and hover don't fight it.
   Timer {
-    id: step5
-    interval: 600
+    id: step7
+    interval: 100
     onTriggered: {
-      var band = shortPopup.bodyItem
-      var menu = band.menu
-      var card = shortPopup.cardItem
-      check(card.height > shell.shortBefore + 40, "a short card grows for the menu " + shell.shortBefore + " -> " + card.height)
-      check(near(menu.panel.height, menu.overlayItem.naturalHeight), "the menu fits without scrolling " + menu.panel.height + " / " + menu.overlayItem.naturalHeight)
-      var p = menu.panel.mapToItem(card, 0, 0)
-      check(p.y + menu.panel.height <= card.height, "and stays inside the card")
-      card.grabToImage(function (result) {
-        result.saveToFile(Quickshell.env("FOAMY_OUT") + "/menu-short.png")
-        band.closeMenu()
-        step6.start()
-      })
+      var body = popup.bodyItem
+      body.rowMenu.open(false)
+      check(body.rowMenu.opened && body.rowMenu.overlayItem.parent === popup.cardItem && body.rowMenu.panel.height > 0, "a menu anchored inside a row's surface lives in the popup card " + body.rowMenu.overlayItem.parent)
+      body.rowMenu.close()
+      // From the keys it starts on the current choice, so Enter keeps it.
+      body.rowMenu.open(true)
+      check(body.rowMenu.currentIndex === 1, "keyboard open selects the checked entry " + body.rowMenu.currentIndex)
+      // A submenu too starts on its checked entry (after Back, First).
+      body.rowMenu.activate(2)
+      check(body.rowMenu.inSubmenu && body.rowMenu.currentIndex === 2, "a submenu starts on its checked entry " + body.rowMenu.currentIndex)
+      // Two checked (a multi-select set): the first entry, not a checked one.
+      body.rowMenu.leaveSubmenu()
+      body.rowMenu.items[2].items[0].checked = true
+      body.rowMenu.activate(2)
+      check(body.rowMenu.currentIndex === 1, "two checked: the first entry " + body.rowMenu.currentIndex)
+      body.rowMenu.items[2].items[0].checked = false
+      body.rowMenu.close()
+      var menu = body.longMenu
+      body.catcher.forceActiveFocus()
+      menu.open(true)
+      var view = scrollerOf(menu)
+      check(menu.opened && menu.panel.height + 1 < menu.overlayItem.naturalHeight && view.contentHeight > view.height + 1, "the long menu scrolls " + [menu.panel.height, menu.overlayItem.naturalHeight])
+      eq([menu.currentIndex, shown(menu, 0), view.contentY], [0, "", 0], "opens on the first entry, at the top")
+      var last = menu.entries.length - 1
+      ev.keyClick(Qt.Key_End, Qt.NoModifier, -1)
+      eq([menu.currentIndex, shown(menu, last)], [last, ""], "End: the last entry, in view")
+      check(onBottom(menu, last), "End: the least scroll (the last entry on the bottom edge)")
+      ev.keyClick(Qt.Key_Home, Qt.NoModifier, -1)
+      eq([menu.currentIndex, shown(menu, 0), view.contentY], [0, "", 0], "Home: the first entry, back at the top")
+      // Down through the menu: past the fold each entry lands on the bottom edge.
+      var hidden = []
+      var pushed = false
+      for (var i = 0; i < last; i++) {
+        var before = view.contentY
+        ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+        var where = shown(menu, menu.currentIndex)
+        if (where !== "")
+          hidden.push(where)
+        if (view.contentY !== before && !onBottom(menu, menu.currentIndex))
+          hidden.push("not the least scroll at " + menu.currentIndex)
+        pushed = pushed || view.contentY > before
+      }
+      eq([menu.currentIndex, hidden], [last, []], "Down keeps each entry in view")
+      check(pushed, "Down scrolled the menu")
+      // Up from the bottom: an entry above the view lands on its top edge.
+      var upHidden = []
+      for (i = 0; i < last; i++) {
+        var was = view.contentY
+        ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+        var at = shown(menu, menu.currentIndex)
+        if (at !== "")
+          upHidden.push(at)
+        if (view.contentY !== was && !near(rowOf(menu, menu.currentIndex).mapToItem(view, 0, 0).y, 0))
+          upHidden.push("not the least scroll at " + menu.currentIndex)
+      }
+      eq([menu.currentIndex, upHidden, view.contentY], [0, [], 0], "Up keeps each entry in view, back to the top")
+      // The wheel scrolls without moving the entry; hover doesn't scroll back.
+      ev.mouseWheel(menu.panel, menu.panel.width / 2, menu.panel.height / 2, Qt.NoButton, Qt.NoModifier, 0, -120, -1)
+      step8.start()
     }
   }
   Timer {
-    id: step6
-    interval: 600
+    id: step8
+    interval: 500
     onTriggered: {
-      check(near(shortPopup.cardItem.height, shell.shortBefore), "the card shrinks back after " + shortPopup.cardItem.height)
+      var menu = popup.bodyItem.longMenu
+      var view = scrollerOf(menu)
+      var scrolled = view.contentY
+      check(scrolled > 1 && menu.currentIndex === 0, "the wheel scrolls, the entry stays " + [scrolled, menu.currentIndex])
+      menu.hover(menu.entries.length - 1)
+      eq([menu.currentIndex, view.contentY], [menu.entries.length - 1, scrolled], "hover moves the entry, not the scroll")
+      // The pointer rests on the menu while End scrolls rows under it: the
+      // keys' entry stays once the hover events settle.
+      menu.close()
+      popup.bodyItem.catcher.forceActiveFocus()
+      menu.open(true)
+      ev.mouseMove(menu.panel, menu.panel.width / 2, menu.panel.height / 2, -1, Qt.NoButton, Qt.NoModifier)
+      check(menu.currentIndex > 0, "a moved pointer takes the highlight " + menu.currentIndex)
+      ev.keyClick(Qt.Key_End, Qt.NoModifier, -1)
+      step9.start()
+    }
+  }
+  Timer {
+    id: step9
+    interval: 300
+    onTriggered: {
+      var menu = popup.bodyItem.longMenu
+      var last = menu.entries.length - 1
+      eq([menu.currentIndex, shown(menu, last)], [last, ""], "End under a resting pointer keeps the last entry")
+      ev.mouseMove(menu.panel, menu.panel.width / 2, menu.panel.height / 2 + 2, -1, Qt.NoButton, Qt.NoModifier)
+      check(menu.currentIndex !== last, "moving the pointer again takes the highlight " + menu.currentIndex)
+      menu.close()
       {
         console.log("FOAMY RESULT " + tag + " checks=" + checks + " failures=" + failures)
         console.log("FOAMY DONE")
