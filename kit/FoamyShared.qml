@@ -15,6 +15,9 @@ import QtQuick
 QtObject {
   id: root
 
+  // Wayland needs a live owner to serve selected text after its popup closes.
+  readonly property FoamyPrimarySelection primarySelection: FoamyPrimarySelection {}
+
   // Bumped on every change so bindings re-evaluate.
   property int revision: 0
   property var scopes: ({})
