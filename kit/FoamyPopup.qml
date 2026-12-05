@@ -5,7 +5,8 @@ import qs.Ui
 // The foamy bar-widget popup: the host's own qs.Ui.KeyboardPanel with the
 // foamy surface applied from outside. Because it IS the stock panel, it gets
 // the host's behaviour for free: bar strip from bar.barSizeFor(screen)/
-// bar.barSize (the bar window is full-screen), grow-from-0.97 open,
+// bar.barSize (not the bar window, which spans the screen on Omarchy 4.5 and
+// is the strip alone on 4.6), grow-from-0.97 open,
 // same-section morph, height growth, reduced motion, RTL mirroring, focus
 // priming; and the layer namespace stays "omarchy-keyboard-panel", so Hyprland layer
 // rules aimed at stock panels apply to foamy ones too.
@@ -35,7 +36,7 @@ import qs.Ui
 //   contentWidth/contentHeight   override the defaults if needed
 //   cornerRadius, surfaceColor   foamy surface (rarely overridden)
 //   cardItem                     the drawn card (for screenshots/tests)
-//   fittedContentWidth/Height(), availableCardHeight, barThickness (4.5)
+//   fittedContentWidth/Height(), availableCardHeight, barThickness
 //   menuReserve                  height an open FoamyMenu needs (the default
 //                                contentHeight grows to it while the menu is open)
 //   focusTarget                  defaults to the body; point it at a PanelKeyCatcher

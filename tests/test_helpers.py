@@ -181,14 +181,14 @@ def main():
     ok = True
 
     # FoamyWait in qs.
-    run = harness.Run("4.5", WAIT, prefix="foamy-kit-wait-")
+    run = harness.Run(harness.test_host(), WAIT, prefix="foamy-kit-wait-")
     run.run(timeout=30)
     result = next((line.split("qml: ", 1)[-1] for line in run.log.splitlines() if "FOAMY RESULT" in line), "no result")
     ok &= report("FoamyWait.waitFor/after: later, condition-driven, timeouts, throws, pending", run.ok, result)
     if not run.ok:
         print("\n".join("    " + line for line in run.failures() or run.log.splitlines()[-20:]))
     run.cleanup()
-    run = harness.Run("4.5", WAIT, prefix="foamy-kit-wait-")
+    run = harness.Run(harness.test_host(), WAIT, prefix="foamy-kit-wait-")
     run.env["FOAMY_LABELLED"] = "1"
     run.run(timeout=30)
     ok &= report(
@@ -335,7 +335,7 @@ def main():
         # Display values that name no real compositor: were the guard missing,
         # qs would still reach nothing (and it draws offscreen anyway).
         unreal = {"WAYLAND_DISPLAY": "foamy-kit-no-such-display", "DISPLAY": ":foamy-kit-none"}
-        refused_run = harness.Run("4.5", IPC, prefix="foamy-kit-desktop-")
+        refused_run = harness.Run(harness.test_host(), IPC, prefix="foamy-kit-desktop-")
         try:
             refused_run.env.update(unreal)
             try:
@@ -374,7 +374,7 @@ def main():
         os.environ.update(saved)
 
     # hostenv: make(), calls() and check() against a real harness run.
-    run = harness.Run("4.5", IPC, prefix="foamy-kit-hostenv-")
+    run = harness.Run(harness.test_host(), IPC, prefix="foamy-kit-hostenv-")
     try:
         run.start()
         up = run.wait_for_log("FOAMY UP", timeout=20)

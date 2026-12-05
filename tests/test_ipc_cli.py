@@ -28,7 +28,7 @@ ShellRoot {
 
 def main():
     ok = True
-    with harness.Run("4.5", SHELL, prefix="foamy-kit-ipc-cli-") as run:
+    with harness.Run(harness.test_host(), SHELL, prefix="foamy-kit-ipc-cli-") as run:
         run.start()
         by_id = Path(run.env["XDG_RUNTIME_DIR"]) / "quickshell/by-id"
         up = run.wait_for_log("FOAMY UP", 30)

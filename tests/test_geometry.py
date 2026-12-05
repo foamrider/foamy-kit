@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""FoamyPopup/FoamyPopupCard placement on 4.5 (full-screen bar window), all
-four bar positions, plus a negative control: the old forked 4.0 popup
-misplaces on the 4.5 full-screen window."""
+"""FoamyPopup/FoamyPopupCard placement in each host's bar window (4.5: it
+spans the screen; 4.6: it is the strip), all four bar positions. The old
+forked 4.0 popup takes the window for the strip: it misplaces on 4.5 (the
+negative control) and places right on 4.6."""
 
 import re
 import shutil

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run every foamy-kit test. Needs qs (Quickshell), node, python3, git, and
-# the Omarchy 4.5 shell at /usr/share/omarchy/shell (override with
-# FOAMY_HOST_45). Omarchy 4.0 is not supported (kit 0.9.0).
+# an installed Omarchy 4.5 or 4.6 shell for the trio Before. Set
+# FOAMY_HOST_45 or FOAMY_HOST_46 to add an extracted shell to the matrix.
 # test_native.py also needs rustup with the toolchain in
 # kit/rust/rust-toolchain.toml, file(1), and qemu-aarch64 binfmt for the
 # aarch64 runs (each skipped with a SKIP line when missing).

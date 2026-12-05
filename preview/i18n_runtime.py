@@ -168,7 +168,9 @@ def run(plugin, timeout=90, quiet=False):
         shutil.copytree(plugin / "i18n", copy / "i18n")
         english = dict(cats["en"], **{ENGLISH_ONLY: ENGLISH_ONLY})
         (copy / "i18n/en.json").write_text(json.dumps(english, ensure_ascii=False))
-        r = harness.Run("4.5", SHELL, plugin=copy, language=steps[0]["language"], prefix="foamy-kit-i18n-run-")
+        r = harness.Run(
+            harness.test_host(), SHELL, plugin=copy, language=steps[0]["language"], prefix="foamy-kit-i18n-run-"
+        )
         r.env.update(FOAMY_I18N_STEPS=json.dumps(steps), FOAMY_I18N_KEY=key, FOAMY_I18N_PLURAL=plural)
         r.run(timeout=timeout)
         result = next(

@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.18.0 — 2026-12-05
+
+### Added
+- Omarchy 4.6 support in the harness and preview (`preview/harness.py`,
+  `render.py`, `ScreenSim`). The known hosts are `"4.5"` and `"4.6"`, and
+  `harness.INSTALLED` (`--host installed`, the default) selects the
+  installed shell. The installed release comes from pacman's record of the
+  `omarchy` package, never from `/usr/share/omarchy/version`: 4.6.0-1 leaves
+  that file at `4.0.0.alpha`. A missing record or an unknown release is an
+  error. `FOAMY_HOST_46` points at a 4.6 shell, as `FOAMY_HOST_45` does for
+  4.5. `harness.available_hosts()` returns the installed release plus each
+  release whose variable is set. An invalid configured fixture fails discovery.
+  For a single configured tree, including an extracted `OMARCHY_TEST_ROOT`,
+  pass `harness.test_host()` to `Run`.
+- On 4.6 the simulated bar window is the strip alone (1920x34 on a top or
+  bottom bar, 34x1080 on a side bar), as 4.6's `Bar.qml` maps it.
+  `sim.anchor` lives in that window, and `sim.barOrigin` gives the window's
+  place on the screen. `FOAMY_BAR_WINDOW` (`strip` or `screen`) tells QML
+  which shape the run has. On 4.5 the window still spans the screen. The
+  preview places a PopupCard's card copy through `barOrigin`, so on a bottom
+  or right bar the card lands next to the strip.
+- `MockBar` inherits the selected package's `PluginBarApi`. Feature probes
+  see `centerSectionRevealHeld` on 4.5 and `barHidden` and `sessionLocked` on 4.6.
+
+### Fixed
+- On a 4.6 install, the harness labelled every run "4.5"
+  (`available_hosts()` returned `['4.5']`, and `FOAMY_HOST` was `4.5`), and it
+  simulated 4.5's full-screen bar window.
+  - Before: `tests/test_geometry.py` on 4.6 had 32 failures, among them
+    `4.6/bottom/card/facade bar window 1920x1080 expected 1920x34` and
+    `PopupCard above the bottom strip: bottom 1047`.
+  - Before: on a fake 4.6 root, `test_harness.py`'s host checks failed:
+    `available` was `['4.5']`.
+  - Before the `PreviewShell` change, with the 4.6 strip window, the demo's
+    menu card was copied to `1393,-117` on a bottom bar and to `-231,794` on
+    a right bar, off the screen.
+  - After: these checks pass, and the cards land at `1393,929` and
+    `1655,794`, next to the bar button. `test_geometry.py`,
+    `test_preview.py` and `test_trio.py` also pass on an extracted 4.5.0-3
+    shell (`FOAMY_HOST_45`).
+  - To check the tests can fail, the change set `barOrigin` to `(0, 0)`.
+    `bar button inside its bar window at 1497.6,1052` then failed for each
+    bottom and right case.
+
+### Compatibility
+- A literal `Run("4.5")` still works. When the installed shell is 4.6 and
+  there is no 4.5 shell, the run uses 4.6, is labelled `4.6` (`run.host_name`,
+  `FOAMY_HOST`), and says so on stderr. To migrate, loop over
+  `harness.available_hosts()`, or pass `harness.INSTALLED`. To test real
+  4.5, set `FOAMY_HOST_45` to an extracted 4.5 shell.
+- `render.py --host 4.5` and `Run(…, strict=True)` use exactly 4.5, or fail.
+- The harness never labels a run with a release it does not run:
+  - When `FOAMY_HOST_45` names the installed 4.6 shell (its path, a symlink,
+    a bind mount or a copy, as foamy-clock's `runtime.py` sets it), the
+    harness ignores it with a note.
+  - When an extracted package's `.PKGINFO` names another release, the
+    harness refuses the variable.
+  - When the tree's `Bar.qml` draws the other bar window shape, the harness
+    refuses the variable.
+- `ScreenSim.anchor` on 4.6 is in the strip window's coordinates. A test
+  that maps it to the screen adds `sim.barOrigin`.
+- Kit QML: only comments changed (`FoamyPopup`, `FoamyPopupCard`,
+  `FoamyShared`).
+
 ## 0.17.3 — 2026-12-04
 
 ### Fixed

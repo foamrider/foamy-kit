@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render a foamy plugin's popup states to PNGs in an isolated offscreen shell.
 
-  preview/render.py <plugin-dir> [--host 4.5] [--out DIR]
+  preview/render.py <plugin-dir> [--host installed|4.5|4.6|both] [--out DIR]
                     [--preview FILE] [--states a,b] [--theme dark|light|FILE]
                     [--language da] [--position top|bottom|left|right] [--rounding 6]
 
@@ -16,9 +16,11 @@ copied onto the screen at its anchor), or for service plugins any Item with a
 `cardItem`, drawn in screen coordinates. Without a cardItem only the screen
 is captured.
 
-Host: Omarchy 4.5, the installed shell (/usr/share/omarchy/shell;
-FOAMY_HOST_45 overrides). 4.0 support ended with foamy-kit 0.9.0: `--host 4.0`
-fails with a message, and `--host both` renders 4.5 into <out>/4.5/ as before.
+Host: the installed shell by default (/usr/share/omarchy/shell, its release
+read from the omarchy package). `--host 4.5` or `--host 4.6` renders exactly
+that release (FOAMY_HOST_45 / FOAMY_HOST_46 point at an extracted shell) or
+fails; `--host both` renders every configured release into <out>/<release>/.
+4.0 support ended with foamy-kit 0.9.0: `--host 4.0` fails with a message.
 
 Nothing touches ~/.config, the live session or its D-Bus: see preview/harness.py.
 """
@@ -54,6 +56,7 @@ def render(
     lenient=False,
     scale=1.0,
     log=None,
+    strict=False,
 ):
     plugin = Path(plugin).resolve()
     preview = Path(preview).resolve() if preview else plugin / "preview/Preview.qml"
@@ -75,7 +78,9 @@ def render(
         prefix=f"foamy-kit-preview-{host}-",
         bus=bus,
         scale=scale,
+        strict=strict,
     )
+    host = run.host_name
     run.env.update(
         {"FOAMY_POSITION": position, "FOAMY_ROUNDING": str(rounding), "FOAMY_STATES": ",".join(states or [])}
     )
@@ -177,15 +182,17 @@ def dev_copy(plugin, ref, before_preview):
 
 
 def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, theme="dark", url_prefix="", timeout=120):
-    """Render <view>-before.png (dev), <view>-after-4.5.png and trio.md (a
-    PR-body table), with each render's log (render-before.log,
-    render-after-4.5.log). Returns (rows, before_label)."""
+    """Render <view>-before.png (dev, on the installed shell),
+    <view>-after-<release>.png and trio.md (a PR-body table), with each
+    render's log (render-before.log, render-after-<release>.log). Returns
+    (rows, before_label)."""
     plugin = Path(plugin).resolve()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=f"foamy-kit-trio-{os.getpid()}-"))
     after = {}
-    after_hosts = harness.available_hosts(harness.KNOWN_HOSTS, what="trio after")
+    before_host, _ = harness.host_dir(harness.INSTALLED, strict=True)
+    after_hosts = harness.available_hosts(what="trio after", strict=True)
+    work = Path(tempfile.mkdtemp(prefix=f"foamy-kit-trio-{os.getpid()}-"))
     try:
         for host in after_hosts:
             shots = render(
@@ -196,6 +203,7 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
                 theme=theme,
                 timeout=timeout,
                 log=out / f"render-after-{host}.log",
+                strict=True,
             )
             after[host] = {}
             for path, _ in shots or []:
@@ -216,7 +224,7 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
                 before_label = "Before (dev: no preview/Before.qml)"
             elif shots := render(
                 copy,
-                "4.5",
+                harness.INSTALLED,
                 work / "before",
                 preview=preview,
                 states=states,
@@ -224,28 +232,29 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
                 timeout=timeout,
                 lenient=True,
                 log=out / "render-before.log",
+                strict=True,
             ):
                 for path, _ in shots:
                     if not path.name.endswith("-screen.png"):
                         target = out / f"{path.stem}-before.png"
                         shutil.copyfile(path, target)
                         before[path.stem] = target
-                # A pre-kit fork on the 4.5 full-screen bar window gets a 120 px
+                # A pre-kit fork on 4.5's full-screen bar window gets a 120 px
                 # card at the wrong edge (the bug the kit fixed): say so.
                 clipped = [
                     info
                     for _, info in shots
                     if re.search(r"\bavail (\d+)", info) and int(re.search(r"\bavail (\d+)", info).group(1)) <= 120
                 ]
-                before_label = "Before (dev, 4.5 host; popup fork clipped)" if clipped else "Before (dev, 4.5 host)"
+                before_label = f"Before (dev, {before_host} host{'; popup fork clipped' if clipped else ''})"
             else:
-                print("before: dev did not render on 4.5", file=sys.stderr)
+                print(f"before: dev did not render on {before_host}", file=sys.stderr)
                 before_label = "Before (dev did not render)"
             shutil.rmtree(copy.parent, ignore_errors=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     views = []
-    for host in after_hosts:
+    for host in after:
         views += [v for v in after[host] if v not in views]
     views += [v for v in before if v not in views]
     prefix = url_prefix.rstrip("/") + "/" if url_prefix else ""
@@ -254,13 +263,13 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
         return f"![{alt}]({prefix}{files[view].name})" if view in files else "—"
 
     lines = [
-        "| View | " + " | ".join([before_label] + [f"After {h}" for h in after_hosts]) + " |",
-        "|---" * (2 + len(after_hosts)) + "|",
+        "| View | " + " | ".join([before_label] + [f"After {h}" for h in after]) + " |",
+        "|---" * (2 + len(after)) + "|",
     ]
     for view in views:
         lines.append(
             f"| {view} | {cell(before, view, view + ' before')} | "
-            + " | ".join(cell(after[h], view, f"{view} after {h}") for h in after_hosts)
+            + " | ".join(cell(after[h], view, f"{view} after {h}") for h in after)
             + " |"
         )
     (out / "trio.md").write_text("\n".join(lines) + "\n")
@@ -272,9 +281,10 @@ def main():
     parser.add_argument("plugin")
     parser.add_argument(
         "--host",
-        default="4.5",
-        choices=["4.5", "4.0", "both"],
-        help="4.5 (the only supported host); both = 4.5 into <out>/4.5/; 4.0 is retired",
+        default=harness.INSTALLED,
+        choices=[harness.INSTALLED, *harness.KNOWN_HOSTS, "both", *harness.RETIRED_HOSTS],
+        help="installed (default): the installed shell; 4.5 or 4.6: exactly that release, or fail; "
+        "both: every configured release into <out>/<release>/; 4.0 is retired",
     )
     parser.add_argument("--out", default=None, help="output directory (default /tmp/foamy-preview-<plugin>)")
     parser.add_argument("--preview", default=None)
@@ -297,7 +307,9 @@ def main():
         choices=["private", "none"],
         help="session D-Bus: a private daemon (default) or none; never the desktop's",
     )
-    parser.add_argument("--trio", action="store_true", help="Before (dev) / After (4.5) per view, plus trio.md")
+    parser.add_argument(
+        "--trio", action="store_true", help="Before (dev) / After (each configured release) per view, plus trio.md"
+    )
     parser.add_argument("--dev-ref", default="origin/dev", help="git ref for Before (default origin/dev)")
     parser.add_argument(
         "--before-preview",
@@ -328,13 +340,20 @@ def main():
     language = catalog_language(plugin, args.language)
     if args.host in harness.RETIRED_HOSTS:
         raise SystemExit(f"render: --host {args.host}: {harness.RETIRED_HOSTS[args.host]}")
-    hosts = harness.available_hosts(harness.KNOWN_HOSTS, what="render")
+    if args.host == "both":
+        hosts = [(release, release) for release in harness.available_hosts(what="render", strict=True)]
+    else:
+        # An explicit release is that release or an error, never the legacy alias.
+        release, _, problem = harness.resolve_host(args.host, strict=True)
+        if problem:
+            raise SystemExit(f"render: --host {args.host}: {problem}")
+        hosts = [(args.host, release)]
     status = 0
-    for host in hosts:
+    for selector, host in hosts:
         target = out / host if args.host == "both" else out
         shots = render(
             plugin,
-            host,
+            selector,
             target,
             args.preview,
             [s for s in args.states.split(",") if s],
@@ -346,6 +365,7 @@ def main():
             args.timeout,
             args.bus,
             scale=args.scale,
+            strict=True,
         )
         if shots is None:
             status = 1

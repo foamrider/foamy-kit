@@ -11,9 +11,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import KIT_ROOT, harness, report  # noqa: E402
+
+import render
 
 HANG = """import QtQuick
 import Quickshell
@@ -38,7 +41,7 @@ CHILD = f"""
 import sys, time
 sys.path.insert(0, {str(KIT_ROOT / "preview")!r})
 import harness
-run = harness.Run("4.5", {HANG!r}, prefix="foamy-kit-orphan-")
+run = harness.Run(harness.test_host(), {HANG!r}, prefix="foamy-kit-orphan-")
 run.start()
 print(run.base, flush=True)
 print(run.sockets, flush=True)
@@ -65,7 +68,7 @@ def alive(pid):
 
 def own_group_helper():
     """Run.stop() ends a helper that qs started under coreutils timeout."""
-    run = harness.Run("4.5", OWN_GROUP, prefix="foamy-kit-own-group-")
+    run = harness.Run(harness.test_host(), OWN_GROUP, prefix="foamy-kit-own-group-")
     marker = run.base / "helper"
     run.env["FOAMY_CHILD"] = str(marker)
     pid = None
@@ -127,7 +130,7 @@ def long_tmpdir():
             )
         finally:
             shutil.rmtree(sock, ignore_errors=True)
-        run = harness.Run("4.5", HANG, prefix="foamy-kit-long-tmpdir-run-")
+        run = harness.Run(harness.test_host(), HANG, prefix="foamy-kit-long-tmpdir-run-")
         try:
             run.start()
             instance = ipc_reachable(run)
@@ -150,7 +153,7 @@ def long_tmpdir():
 
     # A runtime dir a test made too long stops start() with the reason,
     # before qs or a bus runs.
-    run = harness.Run("4.5", HANG, prefix="foamy-kit-long-runtime-")
+    run = harness.Run(harness.test_host(), HANG, prefix="foamy-kit-long-runtime-")
     run.env["XDG_RUNTIME_DIR"] = str(run.base / ("r" * harness.SOCKET_PATH_MAX))
     try:
         run.start()
@@ -166,7 +169,7 @@ def long_tmpdir():
 
     # qs's own report of an unbindable socket fails a run.
     marker = harness.Run(
-        "4.5",
+        harness.test_host(),
         """import QtQuick
 import Quickshell
 ShellRoot { Component.onCompleted: { console.warn("Failed to start IPC server on path \\"x\\""); console.log("FOAMY DONE"); Qt.quit() } }
@@ -197,7 +200,7 @@ def bus_start_tests():
     ):
         (fakes / "dbus-daemon").write_text(script)
         (fakes / "dbus-daemon").chmod(0o755)
-        run = harness.Run("4.5", HANG, prefix="foamy-kit-dead-bus-")
+        run = harness.Run(harness.test_host(), HANG, prefix="foamy-kit-dead-bus-")
         # The harness finds dbus-daemon on this process's PATH; run.env keeps its own.
         os.environ["PATH"] = f"{fakes}:{saved}"
         try:
@@ -224,7 +227,7 @@ def bus_start_tests():
 def main():
     ok = True
     # 1. Timeout: the run is killed, its bus too, and cleanup removes the dir.
-    run = harness.Run("4.5", HANG, prefix="foamy-kit-timeout-")
+    run = harness.Run(harness.test_host(), HANG, prefix="foamy-kit-timeout-")
     base = run.base
     started = time.time()
     run.run(timeout=3)
@@ -285,7 +288,7 @@ def main():
             shutil.rmtree(sockets, ignore_errors=True)
 
     # 3. Context manager.
-    with harness.Run("4.5", HANG, prefix="foamy-kit-ctx-") as ctx:
+    with harness.Run(harness.test_host(), HANG, prefix="foamy-kit-ctx-") as ctx:
         ctx.start()
         base = ctx.base
         started = ctx.wait_for_log("FOAMY UP", 30) and bool(harness.processes_under(ctx.base))
@@ -296,7 +299,7 @@ def main():
     )
     # 4. Temp-dir hygiene: other users can't reach a run's files or sockets;
     # gc removes only dead runs' dirs.
-    run = harness.Run("4.5", HANG, prefix="foamy-kit-hygiene-")
+    run = harness.Run(harness.test_host(), HANG, prefix="foamy-kit-hygiene-")
     mode = run.base.stat().st_mode & 0o777
     socket_mode = run.sockets.stat().st_mode & 0o777
     ok &= report(
@@ -337,71 +340,361 @@ def main():
     ok &= long_tmpdir()
     ok &= bus_start_tests()
 
-    # 6. Hosts: 4.5 only, the installed shell by default; 4.0 is retired with a clear message.
-    probe = (
-        "import sys; sys.path.insert(0, sys.argv[1]); import harness; "
-        "print(sorted((k, str(v)) for k, v in harness.HOSTS.items())); "
-        "print(harness.available_hosts(('4.0', '4.5'), require=False))\n"
-        "try:\n    harness.Run('4.0', '')\nexcept SystemExit as error:\n    print('Run 4.0:', error)"
-    )
-    env = {k: v for k, v in os.environ.items() if k not in ("FOAMY_HOST_40", "FOAMY_HOST_45")}
-    plain = subprocess.run(
-        [sys.executable, "-I", "-c", probe, str(KIT_ROOT / "preview")], env=env, capture_output=True, text=True
-    )
-    retired = "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 tests 4.5 only"
-    ok &= report(
-        "4.5 defaults to /usr/share/omarchy/shell; a listed 4.0 prints SKIP and the 4.5 cases still run",
-        plain.stdout.startswith("[('4.5', '/usr/share/omarchy/shell')]\n")
-        and f"SKIP on 4.0: {retired}" in plain.stdout
-        and "\n['4.5']\n" in plain.stdout,
-        plain.stdout.strip().replace("\n", "; ") + plain.stderr[-300:],
-    )
-    ok &= report(
-        "harness.Run('4.0') stops with the retirement message",
-        f"Run 4.0: {retired}" in plain.stdout,
-        "; ".join(plain.stdout.strip().splitlines()[-1:]),
-    )
-    fake = Path(tempfile.mkdtemp(prefix="foamy-kit-host-test-"))
-    for name in ("40", "45"):
-        (fake / name / "Commons").mkdir(parents=True)
-        (fake / name / "Ui").mkdir()
-    both = subprocess.run(
-        [sys.executable, "-I", "-c", probe, str(KIT_ROOT / "preview")],
-        capture_output=True,
-        text=True,
-        env={**env, "FOAMY_HOST_40": str(fake / "40"), "FOAMY_HOST_45": str(fake / "45")},
-    )
-    ok &= report(
-        "FOAMY_HOST_45 overrides 4.5; FOAMY_HOST_40 is ignored",
-        both.stdout.startswith(f"[('4.5', '{fake / '45'}')]\n")
-        and "\n['4.5']\n" in both.stdout
-        and f"SKIP on 4.0: {retired}" in both.stdout,
-        both.stdout.strip().replace("\n", "; "),
-    )
-    # No usable host is an error: a plugin suite on a machine without the
-    # shell must fail, not pass on SKIP lines.
-    (fake / "empty").mkdir()
-    none = subprocess.run(
+    # 6. Hosts: the release comes from the installed omarchy package, never
+    # the stale version file; a legacy "4.5" never labels a 4.6 run 4.5.
+    ok &= host_selection_tests()
+    return 0 if ok else 1
+
+
+# Runs in a child with FOAMY_PACKAGE_ROOT set: prints what the harness makes
+# of each selector, one "key: value" line each.
+HOST_PROBE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import harness
+
+def show(key, call):
+    try:
+        print(f"{key}: {call()}", flush=True)
+    except SystemExit as error:
+        print(f"{key}: exit {error}", flush=True)
+
+def run_label(name):
+    run = harness.Run(name, "", prefix="foamy-kit-host-label-")
+    try:
+        return (run.host_name, run.env["FOAMY_HOST"], run.env["FOAMY_BAR_WINDOW"], str(run.host))
+    finally:
+        run.cleanup()
+
+show("available", lambda: harness.available_hosts(require=False))
+show("installed", lambda: tuple(str(v) for v in harness.resolve_host(harness.INSTALLED)[:2]))
+show("run 4.5", lambda: run_label("4.5"))
+show("run 4.6", lambda: run_label("4.6"))
+show("strict 4.5", lambda: harness.resolve_host("4.5", strict=True))
+show("retired", lambda: harness.resolve_host("4.0")[2])
+show("optional", lambda: harness.available_hosts(["4.0", harness.INSTALLED], strict=True))
+show("data", lambda: harness.hostenv.root())
+show("selected", lambda: run_label(harness.test_host()))
+"""
+
+
+# The line each release's Bar.qml sizes its bar window with.
+BAR_LINES = {
+    "4.5": "implicitHeight: root.vertical ? 0 : (screen ? screen.height : thickness)",
+    "4.6": "property int surfaceThickness: thickness",
+}
+
+
+def fake_shell(path, marker, release):
+    """A shell tree of `release` whose geometry files say `marker`; its
+    KeyboardPanel is a PanelWindow, as the harness needs to build a run on it."""
+    for name in ("Commons", "Ui", "plugins/bar"):
+        (path / name).mkdir(parents=True, exist_ok=True)
+    (path / "Ui/qmldir").write_text("module qs.Ui\n")
+    (path / "Ui/KeyboardPanel.qml").write_text(f"// {marker}\nimport Quickshell\nPanelWindow {{\n}}\n")
+    (path / "Ui/PopupCard.qml").write_text(f"// {marker}\n")
+    (path / "plugins/bar/Bar.qml").write_text(f"// {marker}\n{BAR_LINES.get(release, '')}\n")
+    return path
+
+
+def fake_root(base, version, stale="4.0.0.alpha"):
+    """A system root with omarchy `version` installed (pacman's record) and a
+    stale /usr/share/omarchy/version, as the package leaves it."""
+    shell = fake_shell(base / "usr/share/omarchy/shell", f"installed {version}", (version or "").split(":")[-1][:3])
+    (base / "usr/share/omarchy/version").write_text(stale + "\n")
+    if version:
+        desc = base / f"var/lib/pacman/local/omarchy-{version}/desc"
+        desc.parent.mkdir(parents=True)
+        desc.write_text(f"%NAME%\nomarchy\n\n%VERSION%\n{version}\n\n%BASE%\nomarchy\n")
+    # Another package whose name starts the same way must not count.
+    other = base / "var/lib/pacman/local/omarchy-settings-9.9.9-1/desc"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_text("%NAME%\nomarchy-settings\n\n%VERSION%\n9.9.9-1\n")
+    return shell
+
+
+def host_env():
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("FOAMY_HOST_") and k not in ("OMARCHY_TEST_ROOT", "OMARCHY_SHELL_PATH")
+    }
+
+
+def required_host_failure(root, overrides, reason):
+    done = subprocess.run(
         [
             sys.executable,
             "-I",
             "-c",
-            "import sys; sys.path.insert(0, sys.argv[1]); import harness; harness.available_hosts(('4.5',))",
+            "import sys; sys.path.insert(0, sys.argv[1]); import harness; harness.available_hosts()",
             str(KIT_ROOT / "preview"),
         ],
+        env={**host_env(), "FOAMY_PACKAGE_ROOT": str(root), **overrides},
         capture_output=True,
         text=True,
-        env={**env, "FOAMY_HOST_45": str(fake / "empty")},
+        timeout=10,
     )
-    ok &= report(
-        "no usable host fails the run after its SKIP line",
-        none.returncode != 0
-        and "no usable host among 4.5" in none.stderr
-        and "SKIP on 4.5: host 4.5 not found" in none.stdout,
-        f"exit {none.returncode}; {none.stdout.strip()}; {none.stderr.strip()[-200:]}",
+    return report(
+        "required host discovery exits nonzero with the host error",
+        done.returncode != 0 and reason in done.stderr,
+        done.stderr.strip(),
     )
-    shutil.rmtree(fake, ignore_errors=True)
-    return 0 if ok else 1
+
+
+def probe(root, extra=None):
+    """{key: value} from HOST_PROBE under `root`, plus the child's stderr."""
+    env = host_env()
+    env.update({"FOAMY_PACKAGE_ROOT": str(root), **(extra or {})})
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", HOST_PROBE, str(KIT_ROOT / "preview")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    found = dict(line.split(": ", 1) for line in done.stdout.splitlines() if ": " in line)
+    done.check_returncode()
+    return found, done.stderr
+
+
+def render_host_paths(base, installed, override, env):
+    # Run the CLI and trio down to the staged Commons link. Only rendering
+    # pixels is replaced; the synthetic shells have no runnable QML.
+    paths = []
+
+    def capture(plugin, host, out, *args, **options):
+        with harness.Run(host, "", strict=options["strict"]) as run:
+            paths.append((run.host_name, (run.root / "Commons").resolve().parent))
+        return []
+
+    archived = base / "archive" / "plugin"
+    (archived / "preview").mkdir(parents=True)
+    (archived / "preview/Preview.qml").touch()
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch.object(harness.hostenv, "PACKAGE_ROOT", base / "root46"),
+        patch.object(harness.hostenv, "INSTALLED_SHELL", installed),
+        patch.object(render, "render", capture),
+        patch.object(render, "dev_copy", return_value=archived),
+        patch.object(sys, "argv", ["render.py", str(base), "--host", "installed", "--out", str(base / "out")]),
+    ):
+        try:
+            render.main()
+            render.trio(base, base / "trio")
+        except SystemExit as error:
+            return report(
+                "installed renders; trio refuses its invalid configured After",
+                override is None and paths == [("4.6", installed)] and "missing" in str(error),
+                str(error),
+            )
+    expected = [("4.6", installed), ("4.6", override), ("4.6", installed)]
+    return report(
+        "installed, trio After and trio Before select the exact trees",
+        override is not None and paths == expected,
+        str(paths),
+    )
+
+
+def host_selection_tests():
+    ok = True
+    base = Path(tempfile.mkdtemp(prefix="foamy-kit-host-test-"))
+    try:
+        root46 = base / "root46"
+        installed = fake_root(root46, "4.6.0-1")
+        old = fake_shell(base / "extracted45/usr/share/omarchy/shell", "omarchy 4.5.0-3", "4.5")
+        seen, err = probe(root46)
+        strip = ("4.6", "4.6", "strip", str(installed))
+        ok &= report(
+            "4.6 installed (stale version file says 4.0.0.alpha): the installed host is 4.6, the only default",
+            seen.get("available") == "['4.6']"
+            and seen.get("optional") == "['4.6']"
+            and seen.get("installed") == str(("4.6", str(installed))),
+            f"{seen}",
+        )
+        ok &= report(
+            "a legacy Run('4.5') on 4.6 runs 4.6, labelled 4.6 with a strip bar window, and says so on stderr",
+            seen.get("run 4.5") == str(strip)
+            and "host '4.5' asked for, but the installed shell is Omarchy 4.6" in err
+            and seen.get("run 4.6") == str(strip),
+            f"{seen.get('run 4.5')}; {err.strip()[-300:]}",
+        )
+        ok &= report(
+            "a strict 4.5 on 4.6 without a 4.5 shell is an error, and 4.0 stays retired",
+            "no Omarchy 4.5 shell: the installed shell is Omarchy 4.6" in seen.get("strict 4.5", "")
+            and "Omarchy 4.0 is no longer supported" in seen.get("retired", ""),
+            f"{seen.get('strict 4.5')}; {seen.get('retired')}",
+        )
+
+        # FOAMY_HOST_45 at the installed 4.6 shell (as foamy-clock's
+        # runtime.py sets it): a symlink, the path itself, or a copy.
+        link = base / "link45"
+        link.symlink_to(installed, target_is_directory=True)
+        copy = base / "copy45"
+        shutil.copytree(installed, copy)
+        for label, path in (("the installed path", installed), ("a symlink to it", link), ("a copy of it", copy)):
+            seen, err = probe(root46, {"FOAMY_HOST_45": str(path)})
+            ok &= report(
+                f"FOAMY_HOST_45 = {label} on 4.6 is ignored: nothing is labelled 4.5, strict 4.5 fails",
+                seen.get("available") == "['4.6']"
+                and seen.get("run 4.5") == str(strip)
+                and "is the installed shell, which is Omarchy 4.6; ignored" in err
+                and "no Omarchy 4.5 shell" in seen.get("strict 4.5", ""),
+                f"{seen}; {err.strip()[-200:]}",
+            )
+
+        # A genuine 4.5 shell (an extracted package without .PKGINFO).
+        seen, err = probe(root46, {"FOAMY_HOST_45": str(old)})
+        ok &= report(
+            "FOAMY_HOST_45 at an extracted 4.5 shell: 4.5 runs it with a full-screen bar window; both releases listed",
+            seen.get("available") == "['4.6', '4.5']"
+            and seen.get("run 4.5") == str(("4.5", "4.5", "screen", str(old)))
+            and seen.get("run 4.6") == str(strip)
+            and "asked for" not in err,
+            f"{seen}; {err.strip()[-200:]}",
+        )
+        # A 4.6 tree that is not the installed one (another 4.6 build, an
+        # OMARCHY_TEST_ROOT a plugin script turns into FOAMY_HOST_45): its
+        # Bar.qml draws a strip window, so it is no 4.5.
+        other46 = fake_shell(base / "other46/shell", "omarchy 4.6.0-0 build", "4.6")
+        seen, err = probe(root46, {"FOAMY_HOST_45": str(other46)})
+        ok &= report(
+            "FOAMY_HOST_45 at a 4.6 tree that is not the installed one is refused, never run as 4.5",
+            "draws a strip bar window, which Omarchy 4.5 does not" in seen.get("run 4.5", "")
+            and "draws a strip bar window" in seen.get("strict 4.5", ""),
+            f"{seen}",
+        )
+        # An extracted package whose .PKGINFO names another release.
+        (base / "extracted45/.PKGINFO").write_text("pkgname = omarchy\npkgver = 4.5.0-3\n")
+        seen, err = probe(root46, {"FOAMY_HOST_46": str(old)})
+        ok &= report(
+            "FOAMY_HOST_46 at a package whose .PKGINFO says 4.5.0-3 is refused",
+            "is Omarchy 4.5 (its .PKGINFO), not 4.6" in seen.get("run 4.6", ""),
+            f"{seen.get('run 4.6')}",
+        )
+
+        # 4.5 installed: genuine 4.5, and no 4.6 is invented.
+        root45 = base / "root45"
+        installed45 = fake_root(root45, "4.5.0-3")
+        seen, err = probe(root45)
+        ok &= report(
+            "4.5 installed: Run('4.5') is 4.5 with a full-screen bar window; 4.6 is an error",
+            seen.get("available") == "['4.5']"
+            and seen.get("run 4.5") == str(("4.5", "4.5", "screen", str(installed45)))
+            and "no Omarchy 4.6 shell: the installed shell is Omarchy 4.5" in seen.get("run 4.6", "")
+            and "asked for" not in err,
+            f"{seen}; {err.strip()[-200:]}",
+        )
+
+        # A package record that disagrees with the tree it installed.
+        root_odd = base / "rootodd"
+        fake_root(root_odd, "4.6.0-1")
+        fake_shell(root_odd / "usr/share/omarchy/shell", "a 4.5 tree", "4.5")
+        seen, _ = probe(root_odd)
+        ok &= report(
+            "the package says 4.6.0-1 but the installed Bar.qml draws a screen window: no host",
+            seen.get("available") == "[]" and "draws a screen bar window" in seen.get("run 4.6", ""),
+            f"{seen}",
+        )
+
+        # No package record, or a release the harness does not know: an
+        # error, not a guess from the version file.
+        root_none = base / "rootnone"
+        fake_root(root_none, None, stale="4.5.0")
+        seen, _ = probe(root_none)
+        ok &= report(
+            "no omarchy package record: no host (the version file is not read), Run('4.5') stops with the reason",
+            seen.get("available") == "[]" and "no installed omarchy package" in seen.get("run 4.5", ""),
+            f"{seen}",
+        )
+        root47 = base / "root47"
+        fake_root(root47, "4.7.0-1")
+        seen, _ = probe(root47)
+        ok &= report(
+            "an unknown installed release (4.7.0-1) is an error that names it",
+            seen.get("available") == "[]"
+            and "Omarchy 4.7.0-1, which the harness does not know" in seen.get("run 4.6", ""),
+            f"{seen}",
+        )
+
+        env = host_env()
+        for configured, after in ((other46, other46), (base / "missing", None)):
+            ok &= render_host_paths(base, installed, after, {**env, "FOAMY_HOST_46": str(configured)})
+
+        for uncertain in (root_none, root47, root_odd):
+            shell = uncertain / "usr/share/omarchy/shell"
+            seen, _ = probe(uncertain, {"FOAMY_HOST_45": str(shell), "FOAMY_HOST_46": str(other46)})
+            ok &= report(
+                "an unusable installed tree cannot be relabelled; a separate fixture remains usable",
+                seen.get("available", "").startswith("exit ")
+                and seen.get("run 4.5", "").startswith("exit ")
+                and seen.get("run 4.6") == str(("4.6", "4.6", "strip", str(other46))),
+                str(seen),
+            )
+
+        ok &= required_host_failure(root_none, {}, "no installed omarchy package")
+        ok &= required_host_failure(root47, {}, "4.7.0-1")
+        ok &= required_host_failure(root46, {"FOAMY_HOST_45": str(base / "missing")}, "missing")
+        epoch = base / "epoch"
+        epoch_shell = fake_root(epoch, "1:4.6.0-1")
+        seen, _ = probe(epoch)
+        ok &= report(
+            "a pacman epoch preserves the installed release",
+            seen.get("installed") == str(("4.6", str(epoch_shell))),
+            str(seen.get("installed")),
+        )
+
+        for settings, chosen in (
+            ({"FOAMY_HOST_46": str(other46)}, other46),
+            ({"FOAMY_HOST_45": str(installed), "FOAMY_HOST_46": str(other46)}, other46),
+            ({"FOAMY_HOST_46": str(other46), "FOAMY_HOST_45": str(old)}, old),
+            ({"OMARCHY_TEST_ROOT": str(installed.parent), "FOAMY_HOST_46": str(other46)}, installed),
+            ({"OMARCHY_TEST_ROOT": str(other46.parent), "FOAMY_HOST_45": str(old)}, other46),
+        ):
+            seen, _ = probe(root46, settings)
+            release = "4.5" if chosen == old else "4.6"
+            ok &= report(
+                "the single-host helper and hostenv select the same explicit tree",
+                seen.get("selected") == str((release, release, harness.BAR_WINDOW[release], str(chosen)))
+                and seen.get("data") == str(chosen.parent),
+                str(seen.get("selected")),
+            )
+        (base / "extracted45/.PKGINFO").write_text("pkgname = omarchy\npkgver = 4.6.0-1\n")
+        seen, _ = probe(root46, {"OMARCHY_TEST_ROOT": str(old.parent)})
+        ok &= report(
+            "a test root with contradictory package and geometry is refused",
+            "draws a screen bar window" in seen.get("selected", ""),
+            str(seen.get("selected")),
+        )
+
+        # render.py --host 4.5 is exactly 4.5: on 4.6 without a 4.5 shell it
+        # fails before rendering anything.
+        cli = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(KIT_ROOT / "preview/render.py"),
+                str(base),
+                "--host",
+                "4.5",
+                "--out",
+                str(base / "out"),
+            ],
+            env={**env, "FOAMY_PACKAGE_ROOT": str(root46), "FOAMY_HOST_45": str(installed)},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        ok &= report(
+            "render.py --host 4.5 on 4.6 (FOAMY_HOST_45 at the installed shell) fails and renders nothing",
+            cli.returncode != 0
+            and "render: --host 4.5: no Omarchy 4.5 shell" in cli.stderr
+            and not (base / "out").exists(),
+            f"exit {cli.returncode}; {cli.stderr.strip()[-300:]}",
+        )
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    return ok
 
 
 if __name__ == "__main__":

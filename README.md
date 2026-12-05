@@ -189,7 +189,7 @@ under `--ci`) is a SKIP with the reason.
 | `kit-check` | `bash tests/kit-check.sh` |
 | `plugin-validate` | `omarchy-plugin-validate <plugin>` (host) |
 | `design-lint` | foamy-kit's `check.sh <plugin>`, with the kit at `$FOAMY_KIT` or (not under `--ci`) `~/GitHub/Personal/foamy-kit`; else SKIP with the reason. A `FOAMY_KIT` that is not a kit checkout fails |
-| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (`/usr/share/omarchy/shell`, or `FOAMY_HOST_45`) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
+| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (the installed shell or the configured test tree below) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
 | `qmlformat` | `/usr/lib/qt6/bin/qmlformat -s .qmlformat.ini`, compared with each file (host; Qt 6.12's output) |
 | `oxlint` | `.oxlintrc.json` over every `.js`/`.cjs`/`.mjs`. QML-loaded files are linted from a copy in which `.pragma`/`.import` lines are `//` comments (same line numbers); their top-level functions are QML's API, so an unused one is not reported |
 | `ruff`, `ruff-format` | `ruff check` and `ruff format --check` with `ruff.toml` (E, F, W, B, C901 at 15; E402 allowed in `tests/`) |
@@ -862,22 +862,70 @@ preview/publish-screenshots.sh ../foamy-audio /tmp/audio-shots fix-omarchy-45/au
 
 `render.py` runs Quickshell offscreen (software renderer, temp HOME and XDG
 dirs, no Wayland/Hyprland variables) against a host shell (only its QML is
-loaded, no host script or binary is ever run): the installed Omarchy 4.5
-shell, `/usr/share/omarchy/shell` (`FOAMY_HOST_45` overrides). Omarchy 4.0 is
-not supported since 0.9.0: `--host 4.0` stops with a message, `--host both`
-renders 4.5 into `<out>/4.5/` as it used to, `FOAMY_HOST_40` is ignored, and
-`harness.available_hosts()` prints a `SKIP … on 4.0` line for a 4.0 a caller
-still lists. Offscreen Qt has no
+loaded, no host script or binary is ever run). See "Hosts" below for which
+shell. Offscreen Qt has no
 layer shell, so the host's own `Ui/KeyboardPanel.qml` is loaded with its
 `PanelWindow` swapped for an item that draws into a simulated 1920x1080
-screen; its geometry and motion code is the host's. The bar window spans the
-screen, like the real 4.5 bar. Each run gets a
+screen; its geometry and motion code is the host's. The bar window has the
+host's shape (`ScreenSim`, from `FOAMY_BAR_WINDOW`): on 4.5 it spans the
+screen; on 4.6 it is a separate window the size of the strip, and
+`sim.anchor` lives in it. On 4.6, a point in the bar window's coordinates (a
+PopupCard's anchor rect) plus `sim.barOrigin` is the screen point. Each run gets a
 private D-Bus session (no service activation: the desktop's MPRIS players
 and notifications are invisible), and `qs` dies with the render, even when
 the render itself is killed; `Run.stop()` also ends what is left of qs's
 session, so a helper that a plugin runs under coreutils `timeout` (a
 process group of its own) ends with the run; the temp dir is removed
 (`--keep` keeps it).
+
+### Hosts
+
+A host is an Omarchy release the harness can simulate: `"4.5"` or `"4.6"`.
+`harness.INSTALLED` (`--host installed`, the default) is the installed shell,
+`/usr/share/omarchy/shell`. Its release comes from pacman's record of the
+`omarchy` package (`/var/lib/pacman/local/omarchy-*/desc`). The harness never
+reads `/usr/share/omarchy/version`: the package leaves it stale (4.6.0-1 ships
+`4.0.0.alpha`). A missing record or an unknown release (4.7) is an error.
+
+- `FOAMY_HOST_45` / `FOAMY_HOST_46` point at a shell of that release, such as
+  an extracted package's `usr/share/omarchy/shell`. When the package root has
+  a `.PKGINFO` that names another release, the harness refuses the variable.
+  When the variable names the installed shell of another release (its path, a
+  symlink, a bind mount or a copy with the same bar and popup files), the
+  harness ignores it with a note. This covers plugin scripts that set
+  `FOAMY_HOST_45=/usr/share/omarchy/shell`.
+- For a test that runs once, pass `harness.test_host()` to `Run`. The
+  first configured tree wins in this order: `OMARCHY_TEST_ROOT/shell`,
+  `FOAMY_HOST_45`, `FOAMY_HOST_46`, `OMARCHY_SHELL_PATH`, installed shell.
+  The two unlabelled paths use the installed package record for the installed
+  directory, or the extracted package metadata and bar geometry for a fixture.
+  Use `run.host_name` for the numeric release.
+- `hostenv.root()`, `isolate()` and `make()` select one tree in that same
+  order. For a matrix test that assembles its own shell, run each case in
+  a process with only that case's tree configured. A matrix built with
+  `harness.Run` gets the selected shell and its language data for each run.
+- `harness.available_hosts()` lists each configured release once, starting
+  with the installed release. A named override selects the fixture for that
+  release, including when it matches the installed release. A bad override
+  fails discovery. An explicit list skips unavailable entries and keeps the
+  first usable selector for each release. With `require=True`, at least one
+  host must be usable.
+- `harness.Run(harness.INSTALLED, …)`, `--host installed` and trio's Before
+  always load the installed directory. `run.host_name` and `FOAMY_HOST`
+  identify the release, and `FOAMY_BAR_WINDOW` identifies its geometry.
+- Legacy `"4.5"`: plugin tests that pass `"4.5"` literally keep working.
+  When there is no 4.5 shell and the installed shell is 4.6, the run uses
+  4.6, says so on stderr, and is labelled `4.6`. To migrate, loop over
+  `harness.available_hosts()`, or pass `harness.INSTALLED`. To test real 4.5,
+  set `FOAMY_HOST_45`. Strict callers do not get this alias:
+  `render.py --host 4.5` and `Run(…, strict=True)` use 4.5 or fail. Remove
+  the alias when no plugin passes `"4.5"` literally.
+- `render.py --host 4.5|4.6` renders exactly that release, and
+  `--host both` renders each configured release into `<out>/<release>/`.
+  `--host 4.0` stops with a message, and `FOAMY_HOST_40` is ignored.
+- `FOAMY_PACKAGE_ROOT` (default `/`) is the root under which the harness
+  looks for the package record and the installed shell. Tests use it to
+  point at a fake root.
 
 What a run's processes (qs, the plugin's `Process`es, the host QML) can
 reach is isolated by default (0.9.0):
@@ -1002,7 +1050,8 @@ code the plugin has a catalog for (`i18n/<code>.json`, or its base
 language's); without one the render stops instead of showing English.
 Omarchy's Norwegian is `no`: `--language nb` renders `no` when only
 `no.json` exists. The mock `bar` (preview/qml/MockBar.qml, also in tests
-through `import "harness"`) has the theme's bar colours, as the host's bar
+through `import "harness"`) inherits the selected host's `PluginBarApi`, so
+feature detection sees that release's properties. It has the theme's bar colours, as the host's bar
 binds them: `foreground` and `barForeground` the bar text, `background` the
 bar background, `urgent` the bar's active colour; so a host part a popup
 draws in them (PanelSlider) looks in either theme as it does on the host.
@@ -1175,18 +1224,19 @@ preview/render.py ../foamy-power --trio --url-prefix https://raw.githubuserconte
 ```
 
 Renders each view: `<view>-before.png` (the `origin/dev` tree,
-`--dev-ref`) and `<view>-after-4.5.png` (the working tree), and writes
+`--dev-ref`, on the installed shell) and `<view>-after-<release>.png` (the
+working tree, on each configured release), and writes
 `trio.md`, a PR-body table. Before comes from `git archive`
 (the plugin repo is not touched), with layer-shell windows (pre-kit popup
 forks, overlay windows) swapped for the offscreen stand-in — only the windows
 and their own `anchors { }` blocks are rewritten — and bare `Color.` qualified
 (Qt 6.12 shadows it), so dev looks as it did. Describe the dev UI in
 `preview/Before.qml` in the current tree (or `--before-preview FILE`); else dev's
-own `preview/Preview.qml` is used. When dev's popup fork is clipped on 4.5
-(the 120 px card the kit fixed) or dev doesn't render, the column header says
+own `preview/Preview.qml` is used. When dev's popup fork is clipped (the
+120 px card the kit fixed, on 4.5's full-screen bar window) or dev doesn't render, the column header says
 so. Card images only;
 `--states` limits the views. Each render's log stays beside the images
-(`render-before.log`, `render-after-4.5.log`).
+(`render-before.log`, `render-after-<release>.log`).
 
 `publish-screenshots.sh` commits PNGs to the plugin's orphan `pr-assets`
 branch through a temporary worktree (the working tree is untouched), prints
@@ -1194,9 +1244,10 @@ branch through a temporary worktree (the working tree is untouched), prints
 
 ## Compatibility
 
-Plugins and the kit target Omarchy 4.5, the installed shell, and nothing
-else: 0.9.0 removed the 4.0 code paths, the `--host 4.0` harness option and
-`FOAMY_HOST_40`. The stock KeyboardPanel and PopupCard bring the host's own
+Plugins and the kit target Omarchy 4.6, the installed shell, and keep
+working on 4.5 (see "Hosts" under Preview). 0.9.0 removed the 4.0 code paths,
+the `--host 4.0` harness option and `FOAMY_HOST_40`. The stock KeyboardPanel
+and PopupCard bring the host's own
 behaviour; `FoamyI18n` uses the shell's `Translations`, `FoamyMotion` its
 `Style.duration`, and `FoamyIpc` registers with its `IpcRegistry`.
 
@@ -1218,12 +1269,17 @@ kit's, and root scripts listed in `foamy-kit.lock` left unlinted. It needs
 `mise install`. `run-all.sh` fails when a test file in `tests/` is not run by
 one of its lines.
 
-Host-based tests run on 4.5 (`/usr/share/omarchy/shell`, or `FOAMY_HOST_45`).
+Host-based tests run on the installed release, and also on each release
+whose `FOAMY_HOST_45` / `FOAMY_HOST_46` is set (see "Hosts").
+To test both releases on a 4.6 install, set `FOAMY_HOST_45` to an extracted
+4.5 package's `usr/share/omarchy/shell`.
 
 Runs FoamyPrefs, FoamyText, FoamySchedule and FoamyI18nText unit tests (node, through `kit/node-loader.cjs`), sync/check/lint
 on throwaway copies, the FoamyPopup geometry test (4 bar positions, max
-height, menu padding, `ensureBody()`, plus the old fork as a negative control
-that always runs), runtime tests of i18n/motion/palette with a live theme
+height, menu padding, `ensureBody()`, the bar window's shape per host, the
+PopupCard on screen next to its icon, plus the old fork: it misplaces in 4.5's
+full-screen bar window, the negative control, and places right in 4.6's strip
+window), runtime tests of i18n/motion/palette with a live theme
 switch/cursor/icon mirroring/leader takeover/IPC (English, Danish, Arabic),
 the 0.2 features (icons, dropdown binding, number and text settings fields
 through real keys, prefs queue inline and CLI with fake `omarchy`, the

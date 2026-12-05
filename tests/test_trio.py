@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """render.py --trio on a throwaway git repo: `dev` holds a pre-kit popup (the
 old KeyboardPanel fork, bare Color), the working tree the kit demo. Before
-renders from `git archive dev` (the repo is not touched) on 4.5; a clipped
-pre-kit fork, a dev tree that won't render and a missing ref are labelled."""
+renders from `git archive dev` (the repo is not touched) on the installed
+shell; a clipped pre-kit fork, a dev tree that won't render and a missing ref
+are labelled."""
 
 import contextlib
 import io
@@ -32,8 +33,8 @@ Item {
   property var previewStates: ["devices", "settings"]
   property string previewState: "devices"
   readonly property Item popup: popup
-  Component.onCompleted: if (Quickshell.env("FOAMY_HOST") === "4.5" && Quickshell.env("FOAMY_DEV_FAIL_45") === "1")
-    console.log("FOAMY FAIL this dev tree does not render on 4.5")
+  Component.onCompleted: if (Quickshell.env("FOAMY_DEV_FAIL") === "1")
+    console.log("FOAMY FAIL this dev tree does not render on " + Quickshell.env("FOAMY_HOST"))
   Dev.OldPopup {
     id: popup
     anchorItem: preview.anchorItem
@@ -53,7 +54,7 @@ def git(repo, *args):
     ).stdout
 
 
-def make_repo(base, fail_on_45=False):
+def make_repo(base, fail=False):
     repo = base / "foamy-kit-demo"
     shutil.copytree(FIXTURES / "demo-plugin", repo)
     git(repo, "init", "-q", "-b", "dev")
@@ -63,7 +64,7 @@ def make_repo(base, fail_on_45=False):
     shutil.copyfile(KIT_ROOT / "tests/fixtures/old-monitor/DevPanelBody.qml", repo / "DevPanelBody.qml")
     with (repo / "qmldir").open("a") as qmldir:
         qmldir.write("OldPopup 1.0 OldPopup.qml\nDevPanelBody 1.0 DevPanelBody.qml\n")
-    text = DEV_PREVIEW.replace('Quickshell.env("FOAMY_DEV_FAIL_45") === "1"', "true" if fail_on_45 else "false")
+    text = DEV_PREVIEW.replace('Quickshell.env("FOAMY_DEV_FAIL") === "1"', "true" if fail else "false")
     (repo / "preview/Preview.qml").write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "dev")
@@ -80,7 +81,8 @@ def make_repo(base, fail_on_45=False):
 def main():
     harness.install_signal_cleanup()
     ok = True
-    hosts = ["4.5"]
+    hosts = harness.available_hosts(what="trio")
+    before = harness.resolve_host(harness.INSTALLED)[0]
     base = Path(tempfile.mkdtemp(prefix="foamy-kit-trio-test-"))
     try:
         repo = make_repo(base / "a")
@@ -89,8 +91,11 @@ def main():
         out = base / "out"
         lines, label = render.trio(repo, out, dev_ref="dev", url_prefix="https://example.invalid/assets")
         names = sorted(p.name for p in out.glob("*.png"))
-        expected = "Before (dev, 4.5 host; popup fork clipped)"
-        ok &= report("a pre-kit fork clipped on 4.5 is shown as it is, labelled", label == expected, label)
+        # The pre-kit fork takes the bar window for the strip: clipped in 4.5's
+        # full-screen window, placed right in 4.6's strip window.
+        clipped = harness.BAR_WINDOW[before] == "screen"
+        expected = f"Before (dev, {before} host{'; popup fork clipped' if clipped else ''})"
+        ok &= report(f"the pre-kit fork on {before} is shown as it is, labelled", label == expected, label)
         for view in ("devices", "settings"):
             ok &= report(
                 f"trio {view}: before, after {', after '.join(hosts)}",
@@ -122,16 +127,16 @@ def main():
             str(px(200, 80)),
         )
 
-        repo = make_repo(base / "b", fail_on_45=True)
+        repo = make_repo(base / "b", fail=True)
         out = base / "out-b"
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             lines, label = render.trio(repo, out, dev_ref="dev", states=["devices"])
         ok &= report(
-            "dev that won't render on 4.5 is labelled, After still renders",
+            f"dev that won't render on {before} is labelled, After still renders",
             label == "Before (dev did not render)"
             and not (out / "devices-before.png").exists()
-            and (out / "devices-after-4.5.png").is_file()
+            and (out / f"devices-after-{hosts[0]}.png").is_file()
             and "| devices | — |" in lines[2],
             label,
         )
@@ -144,14 +149,16 @@ def main():
             log is not None
             and log.parent == out
             and log.is_file()
-            and "this dev tree does not render on 4.5" in log.read_text(),
+            and f"this dev tree does not render on {before}" in log.read_text(),
             errors.getvalue().strip()[-300:],
         )
 
         lines, label = render.trio(repo, base / "out-c", dev_ref="no-such-ref", states=["devices"])
         ok &= report(
             "a missing dev ref still renders After, labelled",
-            "not found" in label and (base / "out-c/devices-after-4.5.png").is_file() and "| devices | — |" in lines[2],
+            "not found" in label
+            and (base / f"out-c/devices-after-{hosts[0]}.png").is_file()
+            and "| devices | — |" in lines[2],
             label,
         )
         # render.py names its work dirs after this process; this test's own

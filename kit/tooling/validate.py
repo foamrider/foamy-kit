@@ -426,9 +426,16 @@ def check_design_lint(repo):
 
 
 def host_shell():
-    shell = Path(
-        os.environ.get("FOAMY_HOST_45") or (Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")) / "shell")
-    )
+    if test_root := os.environ.get("OMARCHY_TEST_ROOT"):
+        shell = Path(test_root) / "shell"
+    else:
+        shell = Path(
+            os.environ.get("FOAMY_HOST_45")
+            or os.environ.get("FOAMY_HOST_46")
+            or os.environ.get("OMARCHY_SHELL_PATH")
+            or (Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")) / "shell")
+        )
+    shell = shell.absolute()
     return shell if (shell / "Commons").is_dir() else None
 
 
@@ -448,7 +455,9 @@ def check_qmllint(repo):
     qmllint = qt_tool("qmllint", repo, "needs the host's Qt 6 qmllint, Quickshell and the Omarchy shell (qs.*)")
     shell = host_shell()
     if shell is None:
-        raise Failure("the Omarchy shell (qs.* modules) was not found at /usr/share/omarchy/shell (set FOAMY_HOST_45)")
+        raise Failure(
+            "the Omarchy shell (qs.* modules) was not found (set OMARCHY_TEST_ROOT, FOAMY_HOST_45 or FOAMY_HOST_46)"
+        )
     with tempfile.TemporaryDirectory(prefix="foamy-qmllint-") as tmp:
         imports = Path(tmp) / "imports"
         imports.mkdir()

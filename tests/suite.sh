@@ -1,7 +1,7 @@
 #!/bin/bash
 # foamy-kit's own tests, run by tests/validate.sh after the linters.
 #   tests/suite.sh          every test: tests/run-all.sh (needs qs, the Omarchy
-#                           4.5 shell, rustup; see run-all.sh)
+#                           4.5 or 4.6 shell, rustup; see run-all.sh)
 #   tests/suite.sh --ci     the tests that need neither Quickshell nor the
 #   tests/suite.sh --fast   Omarchy host: node, sync/check, validate, image
 #                           compare, clipboard

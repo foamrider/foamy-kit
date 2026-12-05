@@ -7,6 +7,8 @@ language without the entry. A plugin without en.json, or a catalog that is
 not a JSON object, is refused."""
 
 import json
+import os
+import subprocess
 import shutil
 import sys
 from pathlib import Path
@@ -36,6 +38,21 @@ def main():
             json.dumps(steps, ensure_ascii=False),
         )
         ok &= report("the demo's catalogs pass live", i18n_runtime.run(plugin))
+
+        release, shell = harness.host_dir(harness.available_hosts()[0])
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("FOAMY_HOST_") and k not in ("OMARCHY_TEST_ROOT", "OMARCHY_SHELL_PATH")
+        }
+        child = subprocess.run(
+            [sys.executable, "-I", str(KIT_ROOT / "preview/i18n_runtime.py"), str(plugin)],
+            env={**env, "FOAMY_PACKAGE_ROOT": str(plugin.parent / "empty"), harness.host_variable(release): str(shell)},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        ok &= report("catalog checks run with only an extracted shell", child.returncode == 0, child.stderr.strip())
 
         broken = plugin.parent / "broken" / plugin.name
         shutil.copytree(plugin, broken)

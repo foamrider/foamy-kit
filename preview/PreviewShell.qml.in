@@ -166,9 +166,10 @@ ShellRoot {
     if (!popup || !item || !popup.anchor || !popup.anchor.rect || !popup.visible) { cardCopy.visible = false; done(); return }
     shell.grabCard(item, function(result) {
       cardCopy.source = result.url
-      // The bar window spans the screen, so its coordinates are the screen's.
-      cardCopy.x = popup.anchor.rect.x
-      cardCopy.y = popup.anchor.rect.y
+      // The anchor rect is in the bar window's coordinates: the screen's on
+      // 4.5 (the window spans it), the strip's on 4.6 (barOrigin moves it).
+      cardCopy.x = sim.barOrigin.x + popup.anchor.rect.x
+      cardCopy.y = sim.barOrigin.y + popup.anchor.rect.y
       cardCopy.visible = true
       Qt.callLater(done)
     })
