@@ -24,7 +24,9 @@ Process {
     pending = !replacing && selection === served ? "" : selection
     if (!pending)
       return
-    if (keyboard)
+    // Debounce replacements only while we own PRIMARY. Losing that owner
+    // cancels the queued offer before it can displace another selection.
+    if (keyboard && running && served)
       keyboardDelay.restart()
     else
       publish()

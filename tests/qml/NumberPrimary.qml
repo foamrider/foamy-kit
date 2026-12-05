@@ -21,10 +21,9 @@ ShellRoot {
     Qt.quit()
   }
   Component.onCompleted: {
+    // Hold the repeat timer. The first selection must still reach the compositor.
+    writer.keyboardDelay.interval = 60000
     writer.offer("1", true)
-    check(!writer.running, "keyboard selection waits before starting a clipboard owner")
-    writer.offer("12", true)
-    writer.offer("123", true)
   }
   FoamyPrimarySelection {
     id: writer
@@ -32,6 +31,12 @@ ShellRoot {
     stdout: SplitParser {
       onRead: function (line) {
         if (scene.stage === 0) {
+          scene.check(line === "offer 1", "the first selection reached the clipboard immediately: " + line)
+          scene.stage = 4
+          writer.keyboardDelay.interval = 50
+          writer.offer("12", true)
+          writer.offer("123", true)
+        } else if (scene.stage === 4) {
           scene.check(line === "offer 123", "a keyboard selection burst publishes only its final value: " + line)
           scene.stage = 1
           writer.offer("123", false)
