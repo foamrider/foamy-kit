@@ -44,7 +44,6 @@ QtObject {
     ++generation
     request = line
     output.clear()
-    diagnostics.clear()
     child.running = true
     return true
   }
@@ -54,7 +53,7 @@ QtObject {
       return
     const text = output.text
     let changes = null
-    if (ok && !output.truncated && !diagnostics.truncated && !/[^\x00-\x7f]/.test(text)) {
+    if (ok && !output.truncated && !/[^\x00-\x7f]/.test(text)) {
       try {
         const reply = text === "" ? ({}) : JSON.parse(text)
         // Duplicate names are ambiguous after parsing. Only one flat map
@@ -87,13 +86,14 @@ QtObject {
       onTruncatedChanged: if (truncated)
         child.signal(9)
     }
-    stderr: FoamyBoundedCollector {
-      id: diagnostics
-      limit: 4096
-      onTruncatedChanged: if (truncated)
-        child.signal(9)
+    // GTK warnings can include settings text. Drain them without retaining
+    // their contents or interrupting a user who still has a draft open.
+    stderr: SplitParser {
+      splitMarker: ""
     }
     onExited: function (code, status) {
+      if (code !== 0 || status !== 0)
+        console.warn("foamy-kit: settings editor exited with code " + code + " and status " + status)
       root.complete(code === 0 && status === 0)
     }
     // A failed launch can stop without emitting exited. Give normal exit

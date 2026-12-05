@@ -5,7 +5,7 @@ import "plugin/kit" as Kit
 ShellRoot {
   id: root
   property int index: 0
-  readonly property var cases: ["unicode", "cancel", "overflow", "nonfinite", "duplicate", "failed", "unicode"]
+  readonly property var cases: ["unicode", "warnings", "cancel", "overflow", "nonfinite", "duplicate", "failed", "unicode"]
   Kit.FoamyExternalEditor {
     id: editor
     scriptPath: Quickshell.env("EDITOR_SCRIPT")
@@ -25,7 +25,7 @@ ShellRoot {
       fail("an open editor must own its request")
   }
   function settle(changes) {
-    const expected = cases[index] === "unicode" ? {
+    const expected = (cases[index] === "unicode" || cases[index] === "warnings") ? {
       name: "Åse 🤝"
     } : cases[index] === "cancel" ? {} : null
     if (JSON.stringify(changes) !== JSON.stringify(expected)) {

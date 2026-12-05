@@ -12,7 +12,9 @@ import sys
 
 request = json.loads(sys.stdin.buffer.readline(4097))
 case = request['section']
-if case == 'unicode':
+if case in ('unicode', 'warnings'):
+    if case == 'warnings':
+        print('GTK warning. ' * 400, file=sys.stderr, flush=True)
     assert request['values']['name'] == 'Åse 🤝'
     print(json.dumps({'name': request['values']['name']}))
 elif case == 'overflow':

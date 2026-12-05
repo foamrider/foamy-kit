@@ -88,12 +88,14 @@ component runs it with the system Python in isolated mode. The entry imports
 the shipped `kit/foamy_editor.py` and defines its sections, fields and
 translations. GTK 4 and PyGObject ship with the supported Omarchy desktop.
 
-Call `open(section, values, language)` with public settings for that section.
+Call `open(section, values, language)` with public settings for that section
+and the editor language (`en` or `no`).
 It returns false if a request is already open or cannot fit the protocol.
 The editor reads one JSON line and returns the changed values on Save.
 Cancel and an unchanged Save both complete with an empty object. Failed
 launches and invalid or oversized replies emit `failed()`. The protocol
-allows 4096 bytes in each direction, including the final newline. A plugin
+allows 4096 bytes in each direction, including the final newline. A draft
+that exceeds this limit stays open so the user can shorten it. A plugin
 owns the current settings, field validation and persistence. Before applying
 `finished(changes)`, check the allowed keys, the field values, and whether
 the settings or account changed while the user was editing. Keep the
