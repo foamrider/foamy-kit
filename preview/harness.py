@@ -200,6 +200,7 @@ def host_variable(name):
 # FOAMY_HOST_40 is ignored.
 INSTALLED = "installed"
 KNOWN_HOSTS = ("4.5", "4.6")
+TEST_ROOT = "test-root"
 LEGACY_HOST = "4.5"
 RETIRED_HOSTS = {
     "4.0": "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 dropped it; FOAMY_HOST_40 is ignored); "
@@ -227,7 +228,7 @@ def _note(text):
 
 def release_of(version):
     """'4.6.0-1' -> '4.6'; None for a version that is not major.minor[...]."""
-    match = re.fullmatch(r"(\d+)\.(\d+)(?:[.\w+~-]*)", version or "")
+    match = re.fullmatch(r"(?:[0-9]+:)?([0-9]+)\.([0-9]+)(?:[.\w+~-]*)", version or "")
     return f"{match.group(1)}.{match.group(2)}" if match else None
 
 
@@ -287,14 +288,15 @@ def installed_host():
     return release, None
 
 
-def _same_tree(a, b):
-    """True when `a` is the shell tree `b`: the same directory (symlink, bind
-    mount) or a copy with the same geometry files."""
+def _same_directory(a, b):
     try:
-        if os.path.samefile(a, b):
-            return True
+        return a.samefile(b)
     except OSError:
         return False
+
+
+def _copied_geometry(a, b):
+    """Compare the files used to recognize legacy unlabelled copies of the installed tree."""
     try:
         return all((a / name).read_bytes() == (b / name).read_bytes() for name in _FINGERPRINT)
     except OSError:
@@ -302,20 +304,22 @@ def _same_tree(a, b):
 
 
 def _packaged_release(shell):
-    """The release an extracted package's .PKGINFO names for `shell` (its
-    usr/share/omarchy/shell), or None when there is no .PKGINFO."""
-    parents = Path(shell).resolve().parents
-    # <root>/usr/share/omarchy/shell: the package root is four levels up.
-    info = parents[3] / ".PKGINFO" if len(parents) > 3 else None
+    """(Release, problem) from the extracted omarchy package, when its metadata exists."""
+    path = Path(shell).resolve()
+    if path.parts[-4:] != ("usr", "share", "omarchy", "shell"):
+        return None, None
+    info = path.parents[3] / ".PKGINFO"
     try:
-        text = info.read_text(encoding="utf-8", errors="replace") if info else ""
-    except OSError:
-        return None
+        text = info.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return None, None
+    except OSError as error:
+        return None, f"cannot read {info}: {error}"
     names = re.findall(r"^pkgname = (.+)$", text, re.M)
     versions = re.findall(r"^pkgver = (.+)$", text, re.M)
     if names != ["omarchy"] or len(versions) != 1:
-        return None
-    return release_of(versions[0]) or versions[0]
+        return None, f"{info} does not identify one omarchy package version"
+    return release_of(versions[0]) or versions[0], None
 
 
 # How a shell's own Bar.qml sizes its bar window: 4.6 sizes the surface to
@@ -337,31 +341,49 @@ def _bar_window_of(shell):
     return shapes[0] if len(shapes) == 1 else None
 
 
-def _override(name):
-    """(path, problem) for FOAMY_HOST_<name>; (None, None) when it is unset
-    or is the installed shell of another release (ignored with a note)."""
-    value = os.environ.get(host_variable(name))
-    if not value:
-        return None, None
-    path = Path(value)
+def _fixture_host(path, name=None):
+    """Resolve an extracted shell. Only a named override may supply a missing release."""
+    path = Path(path).absolute()
+    source = f"{host_variable(name)}={path}" if name else str(path)
     if not (path / "Commons").is_dir() or not (path / "Ui").is_dir():
-        return None, f"host {name} not found at {path} (set {host_variable(name)})"
-    packaged = _packaged_release(path)
-    if packaged is not None and packaged != name:
-        return None, f"{host_variable(name)}={path} is Omarchy {packaged} (its .PKGINFO), not {name}"
-    installed, _ = installed_host()
-    if installed is not None and installed != name and _same_tree(path, INSTALLED_SHELL):
-        _note(f"{host_variable(name)}={path} is the installed shell, which is Omarchy {installed}; ignored")
-        return None, None
+        return None, None, f"host {name or TEST_ROOT} not found at {path}"
+    packaged, problem = _packaged_release(path)
+    if problem:
+        return None, None, problem
+    installed_tree = _same_directory(path, INSTALLED_SHELL) or (
+        not packaged and _copied_geometry(path, INSTALLED_SHELL)
+    )
+    if installed_tree:
+        installed, problem = installed_host()
+        if problem:
+            return None, None, problem
+        if packaged and packaged != installed:
+            return None, None, f"{source}: .PKGINFO says {packaged}, but the installed package is {installed}"
+        if name and name != installed:
+            _note(f"{source} is the installed shell, which is Omarchy {installed}; ignored")
+            return None, None, None
+        return installed, path, None
+    if name and packaged and packaged != name:
+        return None, None, f"{source} is Omarchy {packaged} (its .PKGINFO), not {name}"
     shape = _bar_window_of(path)
-    if shape is not None and shape != BAR_WINDOW[name]:
-        return None, f"{host_variable(name)}={path} draws a {shape} bar window, which Omarchy {name} does not"
-    return path, None
+    release = packaged or name or next((r for r in KNOWN_HOSTS if BAR_WINDOW[r] == shape), None)
+    if release not in KNOWN_HOSTS:
+        return None, None, f"cannot identify a supported Omarchy release at {path} (package: {packaged})"
+    if shape and shape != BAR_WINDOW[release]:
+        return None, None, f"{source} draws a {shape} bar window, which Omarchy {release} does not"
+    return release, path, None
+
+
+def test_host():
+    """Selector for a plugin test using one tree, in hostenv.root() priority order."""
+    return hostenv.test_shell()[0]
 
 
 def resolve_host(name, strict=False):
     """(release, shell path, problem) for a host selector: INSTALLED, a known
     release, or (not strict) the legacy "4.5" alias described above."""
+    if name == TEST_ROOT:
+        return _fixture_host(hostenv.test_shell()[1])
     if name in RETIRED_HOSTS:
         return None, None, RETIRED_HOSTS[name]
     if name == INSTALLED:
@@ -369,11 +391,14 @@ def resolve_host(name, strict=False):
         return (installed, INSTALLED_SHELL, None) if installed else (None, None, problem)
     if name not in KNOWN_HOSTS:
         return None, None, f"unknown host {name!r}; use {INSTALLED!r} or one of {', '.join(KNOWN_HOSTS)}"
-    path, problem = _override(name)
-    if problem:
-        return None, None, problem
-    if path is not None:
-        return name, path, None
+    if value := os.environ.get(host_variable(name)):
+        release, path, problem = _fixture_host(value, name)
+        if path or problem:
+            return release, path, problem
+    if test_host() == TEST_ROOT:
+        release, path, _ = resolve_host(TEST_ROOT)
+        if release == name:
+            return release, path, None
     installed, problem = installed_host()
     if installed == name:
         return name, INSTALLED_SHELL, None
@@ -398,28 +423,44 @@ def resolve_host(name, strict=False):
 
 def default_hosts():
     """The installed release plus every release whose FOAMY_HOST_* is set."""
-    wanted = [INSTALLED] if installed_host()[0] else []
-    return wanted + [name for name in KNOWN_HOSTS if os.environ.get(host_variable(name))]
+    installed, _ = installed_host()
+    releases = [installed] if installed else []
+    if test_host() == TEST_ROOT:
+        release, _ = host_dir(TEST_ROOT, strict=True)
+        releases.append(release)
+    for name in KNOWN_HOSTS:
+        if value := os.environ.get(host_variable(name)):
+            release, _, problem = _fixture_host(value, name)
+            if problem:
+                raise SystemExit(f"{host_variable(name)}: {problem}")
+            if release:
+                releases.append(release)
+    return list(dict.fromkeys(releases))
 
 
 def available_hosts(wanted=None, what="", require=True, strict=False):
-    """The usable releases among `wanted` (default: default_hosts()), in
-    order, each once. Prints a `SKIP` line (naming `what`, the check or
-    render being skipped) for each other one, e.g. a retired 4.0. With
-    `require`, none usable is an error, so a run without any host fails
-    instead of passing on SKIPs."""
-    usable = []
-    for name in default_hosts() if wanted is None else wanted:
-        release, _, problem = resolve_host(name, strict)
-        if problem is None:
-            if release not in usable:
-                usable.append(release)
-        else:
+    """Discover configured releases, or select the usable entries of an explicit list.
+
+    A bad configured override is an error. Explicit lists are optional cases:
+    each unavailable entry gets a SKIP, and the first selector for each release wins.
+    """
+    if wanted is None:
+        releases = default_hosts()
+        if require and not releases:
+            raise SystemExit(installed_host()[1] or "no usable host")
+        return releases
+    usable = {}
+    selectors = list(wanted)
+    for name in selectors:
+        release, path, problem = resolve_host(name, strict)
+        if problem:
             print(f"SKIP {what + ' ' if what else ''}on {name}: {problem}", flush=True)
+        elif release not in usable:
+            # Preserve the selector if its release label would select a different tree.
+            usable[release] = name if name != release and resolve_host(release, strict)[1] != path else release
     if require and not usable:
-        listed = ", ".join(default_hosts() if wanted is None else wanted) or "the installed shell"
-        raise SystemExit(f"no usable host among {listed}")
-    return usable
+        raise SystemExit(f"no usable host among {', '.join(selectors)}")
+    return list(usable.values())
 
 
 def host_dir(name, strict=False):
@@ -561,6 +602,9 @@ class Run:
         harness.mkdir()
         for path in (PREVIEW / "qml").glob("*.qml"):
             shutil.copyfile(path, harness / path.name)
+        if self.host_name == "4.5":
+            (harness / "MockBar.qml").rename(harness / "MockBarBase.qml")
+            shutil.copyfile(PREVIEW / "qml/4.5/MockBar.qml", harness / "MockBar.qml")
         (self.root / "shell.qml").write_text(shell_qml)
         for name, text in (extra or {}).items():
             target = self.root / name

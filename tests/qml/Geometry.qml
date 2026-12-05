@@ -183,6 +183,17 @@ ShellRoot {
   property string currentKind: ""
 
   Component.onCompleted: {
+    check(("sessionLocked" in facadeBar) === (host === "4.6"), "sessionLocked matches the host facade")
+    check(("barHidden" in facadeBar) === (host === "4.6"), "barHidden matches the host facade")
+    check(("centerSectionRevealHeld" in facadeBar) === (host === "4.5"), "centerSectionRevealHeld matches the host facade")
+    var canSuppress = typeof facadeBar.setCenterHoverRevealSuppressed === "function"
+    check(canSuppress === (host === "4.5"), "center hover suppression matches the host facade")
+    if (canSuppress) {
+      facadeBar.setCenterHoverRevealSuppressed(true)
+      check(facadeBar.centerHoverRevealSuppressed, "a plugin can suppress the 4.5 center hover reveal")
+      facadeBar.setCenterHoverRevealSuppressed(false)
+      check(!facadeBar.centerHoverRevealSuppressed, "a plugin can release the 4.5 center hover reveal")
+    }
     check(forkComponent.status === Component.Ready, "negative control loaded: " + forkComponent.errorString())
     Style.cornerRadius = 6
     var positions = ["top", "bottom", "left", "right"]

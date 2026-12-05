@@ -189,7 +189,7 @@ under `--ci`) is a SKIP with the reason.
 | `kit-check` | `bash tests/kit-check.sh` |
 | `plugin-validate` | `omarchy-plugin-validate <plugin>` (host) |
 | `design-lint` | foamy-kit's `check.sh <plugin>`, with the kit at `$FOAMY_KIT` or (not under `--ci`) `~/GitHub/Personal/foamy-kit`; else SKIP with the reason. A `FOAMY_KIT` that is not a kit checkout fails |
-| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (`/usr/share/omarchy/shell`, or `FOAMY_HOST_45`) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
+| `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (the installed shell or the configured test tree below) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
 | `qmlformat` | `/usr/lib/qt6/bin/qmlformat -s .qmlformat.ini`, compared with each file (host; Qt 6.12's output) |
 | `oxlint` | `.oxlintrc.json` over every `.js`/`.cjs`/`.mjs`. QML-loaded files are linted from a copy in which `.pragma`/`.import` lines are `//` comments (same line numbers); their top-level functions are QML's API, so an unused one is not reported |
 | `ruff`, `ruff-format` | `ruff check` and `ruff format --check` with `ruff.toml` (E, F, W, B, C901 at 15; E402 allowed in `tests/`) |
@@ -894,12 +894,25 @@ reads `/usr/share/omarchy/version`: the package leaves it stale (4.6.0-1 ships
   symlink, a bind mount or a copy with the same bar and popup files), the
   harness ignores it with a note. This covers plugin scripts that set
   `FOAMY_HOST_45=/usr/share/omarchy/shell`.
-- `harness.available_hosts()` returns the installed release plus each release
-  whose variable is set, each one once. An explicit list prints a `SKIP` line
-  for each release it cannot use, and a retired 4.0 stays a `SKIP` with a
-  message. When no host is usable, the function fails.
-- `harness.Run(host, …)` uses the release that `host` selects. `run.host_name`,
-  `FOAMY_HOST` and `FOAMY_BAR_WINDOW` always name that release.
+- For a test that runs once, pass `harness.test_host()` to `Run`. The
+  first configured tree wins in this order: `OMARCHY_TEST_ROOT/shell`,
+  `FOAMY_HOST_45`, `FOAMY_HOST_46`, `OMARCHY_SHELL_PATH`, installed shell.
+  The two unlabelled paths use the installed package record for the installed
+  directory, or the extracted package metadata and bar geometry for a fixture.
+  Use `run.host_name` for the numeric release.
+- `hostenv.root()`, `isolate()` and `make()` select one tree in that same
+  order. For a matrix test that assembles its own shell, run each case in
+  a process with only that case's tree configured. A matrix built with
+  `harness.Run` gets the selected shell and its language data for each run.
+- `harness.available_hosts()` lists each configured release once, starting
+  with the installed release. A named override selects the fixture for that
+  release, including when it matches the installed release. A bad override
+  fails discovery. An explicit list skips unavailable entries and keeps the
+  first usable selector for each release. With `require=True`, at least one
+  host must be usable.
+- `harness.Run(harness.INSTALLED, …)`, `--host installed` and trio's Before
+  always load the installed directory. `run.host_name` and `FOAMY_HOST`
+  identify the release, and `FOAMY_BAR_WINDOW` identifies its geometry.
 - Legacy `"4.5"`: plugin tests that pass `"4.5"` literally keep working.
   When there is no 4.5 shell and the installed shell is 4.6, the run uses
   4.6, says so on stderr, and is labelled `4.6`. To migrate, loop over
@@ -1037,7 +1050,8 @@ code the plugin has a catalog for (`i18n/<code>.json`, or its base
 language's); without one the render stops instead of showing English.
 Omarchy's Norwegian is `no`: `--language nb` renders `no` when only
 `no.json` exists. The mock `bar` (preview/qml/MockBar.qml, also in tests
-through `import "harness"`) has the theme's bar colours, as the host's bar
+through `import "harness"`) inherits the selected host's `PluginBarApi`, so
+feature detection sees that release's properties. It has the theme's bar colours, as the host's bar
 binds them: `foreground` and `barForeground` the bar text, `background` the
 bar background, `urgent` the bar's active colour; so a host part a popup
 draws in them (PanelSlider) looks in either theme as it does on the host.

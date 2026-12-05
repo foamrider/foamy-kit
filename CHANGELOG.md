@@ -11,7 +11,9 @@
   that file at `4.0.0.alpha`. A missing record or an unknown release is an
   error. `FOAMY_HOST_46` points at a 4.6 shell, as `FOAMY_HOST_45` does for
   4.5. `harness.available_hosts()` returns the installed release plus each
-  release whose variable is set.
+  release whose variable is set. An invalid configured fixture fails discovery.
+  For a single configured tree, including an extracted `OMARCHY_TEST_ROOT`,
+  pass `harness.test_host()` to `Run`.
 - On 4.6 the simulated bar window is the strip alone (1920x34 on a top or
   bottom bar, 34x1080 on a side bar), as 4.6's `Bar.qml` maps it.
   `sim.anchor` lives in that window, and `sim.barOrigin` gives the window's
@@ -19,7 +21,8 @@
   which shape the run has. On 4.5 the window still spans the screen. The
   preview places a PopupCard's card copy through `barOrigin`, so on a bottom
   or right bar the card lands next to the strip.
-- `MockBar` has 4.6's `barHidden` and `sessionLocked`.
+- `MockBar` inherits the selected package's `PluginBarApi`. Feature probes
+  see `centerSectionRevealHeld` on 4.5 and `barHidden` and `sessionLocked` on 4.6.
 
 ### Fixed
 - On a 4.6 install, the harness labelled every run "4.5"

@@ -30,7 +30,7 @@ ShellRoot {
 
 def main():
     ok = True
-    run = harness.Run(harness.INSTALLED, SHELL, prefix="foamy-kit-fake-nm-", system_bus="private")
+    run = harness.Run(harness.test_host(), SHELL, prefix="foamy-kit-fake-nm-", system_bus="private")
     state = run.base / "connectivity"
     try:
         # Quickshell looks for NetworkManager once, when it starts.

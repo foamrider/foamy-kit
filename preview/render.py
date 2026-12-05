@@ -189,10 +189,10 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
     plugin = Path(plugin).resolve()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=f"foamy-kit-trio-{os.getpid()}-"))
     after = {}
+    before_host, _ = harness.host_dir(harness.INSTALLED, strict=True)
     after_hosts = harness.available_hosts(what="trio after", strict=True)
-    before_host = harness.available_hosts([harness.INSTALLED], what="trio before", strict=True)[0]
+    work = Path(tempfile.mkdtemp(prefix=f"foamy-kit-trio-{os.getpid()}-"))
     try:
         for host in after_hosts:
             shots = render(
@@ -224,7 +224,7 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
                 before_label = "Before (dev: no preview/Before.qml)"
             elif shots := render(
                 copy,
-                before_host,
+                harness.INSTALLED,
                 work / "before",
                 preview=preview,
                 states=states,
@@ -254,7 +254,7 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
     finally:
         shutil.rmtree(work, ignore_errors=True)
     views = []
-    for host in after_hosts:
+    for host in after:
         views += [v for v in after[host] if v not in views]
     views += [v for v in before if v not in views]
     prefix = url_prefix.rstrip("/") + "/" if url_prefix else ""
@@ -263,13 +263,13 @@ def trio(plugin, out, dev_ref="origin/dev", before_preview=None, states=None, th
         return f"![{alt}]({prefix}{files[view].name})" if view in files else "—"
 
     lines = [
-        "| View | " + " | ".join([before_label] + [f"After {h}" for h in after_hosts]) + " |",
-        "|---" * (2 + len(after_hosts)) + "|",
+        "| View | " + " | ".join([before_label] + [f"After {h}" for h in after]) + " |",
+        "|---" * (2 + len(after)) + "|",
     ]
     for view in views:
         lines.append(
             f"| {view} | {cell(before, view, view + ' before')} | "
-            + " | ".join(cell(after[h], view, f"{view} after {h}") for h in after_hosts)
+            + " | ".join(cell(after[h], view, f"{view} after {h}") for h in after)
             + " |"
         )
     (out / "trio.md").write_text("\n".join(lines) + "\n")
@@ -341,19 +341,19 @@ def main():
     if args.host in harness.RETIRED_HOSTS:
         raise SystemExit(f"render: --host {args.host}: {harness.RETIRED_HOSTS[args.host]}")
     if args.host == "both":
-        hosts = harness.available_hosts(what="render", strict=True)
+        hosts = [(release, release) for release in harness.available_hosts(what="render", strict=True)]
     else:
         # An explicit release is that release or an error, never the legacy alias.
         release, _, problem = harness.resolve_host(args.host, strict=True)
         if problem:
             raise SystemExit(f"render: --host {args.host}: {problem}")
-        hosts = [release]
+        hosts = [(args.host, release)]
     status = 0
-    for host in hosts:
+    for selector, host in hosts:
         target = out / host if args.host == "both" else out
         shots = render(
             plugin,
-            host,
+            selector,
             target,
             args.preview,
             [s for s in args.states.split(",") if s],

@@ -21,7 +21,7 @@ outside it, or for more than it does:
       shell.wait(60)                                 # everything its Processes started
 
 The Omarchy tree is the installed /usr/share/omarchy: OMARCHY_TEST_ROOT (a
-tree with shell/ and default/) selects another one; FOAMY_HOST_45 or
+tree with shell/ and default/) selects another one; FOAMY_HOST_45, FOAMY_HOST_46 or
 OMARCHY_SHELL_PATH (a shell/ directory) select its parent. The tree only
 says which bin directories to block and which data to expose; which release
 a run simulates is the harness's choice (harness.resolve_host()).
@@ -49,13 +49,19 @@ except OSError:
 PR_SET_PDEATHSIG = 1
 
 
+def test_shell():
+    """Selector and shell directory for tests that run once on one configured host."""
+    if root_path := os.environ.get("OMARCHY_TEST_ROOT"):
+        return "test-root", Path(root_path).absolute() / "shell"
+    for selector, key in (("4.5", "FOAMY_HOST_45"), ("4.6", "FOAMY_HOST_46"), ("test-root", "OMARCHY_SHELL_PATH")):
+        if shell := os.environ.get(key):
+            return selector, Path(shell).absolute()
+    return "installed", Path(os.environ.get("FOAMY_PACKAGE_ROOT") or "/") / "usr/share/omarchy/shell"
+
+
 def root():
     """The Omarchy tree the tests load (shell/, default/)."""
-    explicit = os.environ.get("OMARCHY_TEST_ROOT") or ""
-    for shell in (os.environ.get("FOAMY_HOST_45"), os.environ.get("OMARCHY_SHELL_PATH")):
-        if not explicit and shell:
-            explicit = str(Path(shell).parent)
-    return Path(explicit or "/usr/share/omarchy")
+    return test_shell()[1].parent
 
 
 def host_bins(*extra):
@@ -204,9 +210,9 @@ def isolate(env, base, session_bus=None, display=False):
         except OSError:
             continue
     write_commands(tree / "bin", dict.fromkeys(names, _REFUSING_STUB.replace("@LOG@", str(base / _REFUSED_LOG))))
-    for name in ("shell", "default"):
-        if (host / name).is_dir() and not (tree / name).is_symlink():
-            (tree / name).symlink_to(host / name, target_is_directory=True)
+    for name, source in (("shell", test_shell()[1]), ("default", host / "default")):
+        if source.is_dir() and not (tree / name).is_symlink():
+            (tree / name).symlink_to(source, target_is_directory=True)
     env["PATH"] = ":".join([str(tree / "bin"), *path])
     env["OMARCHY_PATH"] = str(tree)
     libraries = library_path(env.get("LD_LIBRARY_PATH", ""))
@@ -261,7 +267,7 @@ def make(base, app, env=None, stubs=None, names=()):
     base, host = Path(base), root()
     tree = base / "omarchy-host"
     (tree / "bin").mkdir(parents=True)
-    (tree / "shell").symlink_to(host / "shell", target_is_directory=True)
+    (tree / "shell").symlink_to(test_shell()[1], target_is_directory=True)
     if (host / "default").is_dir():
         (tree / "default").symlink_to(host / "default", target_is_directory=True)
     log = base / CALLS_LOG

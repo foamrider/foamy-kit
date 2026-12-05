@@ -306,7 +306,11 @@ def main():
     fake = Path(tempfile.mkdtemp(prefix="foamy-kit-fakeqt-"))
     (fake / "bin").mkdir()
     (fake / "shell/Commons").mkdir(parents=True)
-    qt_env = dict(os.environ, FOAMY_QT_BIN=str(fake / "bin"), FOAMY_HOST_45=str(fake / "shell"))
+    qt_env = dict(
+        os.environ, FOAMY_QT_BIN=str(fake / "bin"), FOAMY_HOST_46=str(fake / "shell"), OMARCHY_PATH=str(fake / "absent")
+    )
+    qt_env.pop("FOAMY_HOST_45", None)
+    qt_env.pop("OMARCHY_TEST_ROOT", None)
     for name, script, expected in (
         ("no report", "#!/bin/sh\nexit 5\n", ("exit 5", "No such file or directory")),
         (
