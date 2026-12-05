@@ -120,6 +120,22 @@ class Widgets(unittest.TestCase):
             {"scheduleMonday": "22:00-24:00", "scheduleTuesday": "06:00-03:30", "scheduleSunday": "", "mode": "busy"},
         )
 
+    def test_valid_unicode_draft_can_be_shortened_after_exceeding_the_reply_limit(self):
+        field = editor.TextField("name", "_Name", 1000, re.compile(r".*"), "Invalid name.", lambda tr: "")
+        form = editor.Editor(editor.Section("Edit", (field,)), {"name": ""}, lambda key: key)
+        self.addCleanup(form.window.destroy)
+        form.window.present()
+        entry = next(w for w in descendants(form.window) if isinstance(w, self.Gtk.Entry))
+        entry.set_text("é" * 700)
+        form.window.get_default_widget().emit("clicked")
+        self.assertTrue(form.window.get_visible(), "the oversized draft was discarded")
+        self.assertEqual(entry.get_text(), "é" * 700)
+        self.assertTrue(form.error.get_visible())
+        self.assertIsNone(form.result)
+        entry.set_text("été")
+        form.window.get_default_widget().emit("clicked")
+        self.assertEqual(form.result, {"name": "été"})
+
     def test_oversized_text_stays_invalid_and_an_overlong_paste_never_saves_a_prefix(self):
         form = self.open_form()
         entry = next(w for w in descendants(form.window) if isinstance(w, self.Gtk.Entry))
