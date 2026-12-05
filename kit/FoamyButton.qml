@@ -20,8 +20,7 @@ import "FoamyText.js" as FoamyText
 // page) set `focusable: true` to join the Tab chain (focus ring in the
 // accent; a primary's, as its keys' border, in the text or the background
 // colour, whichever reads better on the fill inside it). Enter/Space
-// activate. `busy` spins the icon (or shows a spinner
-// glyph when there is none) and keeps the button inert; actionEnabled: false
+// activate. `busy` shows the loading glyph and keeps the button inert; actionEnabled: false
 // keeps it visible but inert; enabled: false greys it out.
 // `cursorByKeys: cursor.byKeys` draws the keys' cursor: the 1 px border in
 // the accent (a primary: the text or the background colour, whichever
@@ -234,22 +233,14 @@ Rectangle {
     id: content
     anchors.centerIn: parent
     spacing: FoamyStyle.gap
-    FoamyIcon {
-      id: icon
+    FoamyBusyIcon {
       visible: root.iconName !== "" || root.busy
-      name: root.busy && root.iconName === "" ? "refresh-cw" : root.iconName
+      idleName: root.iconName
+      spinning: root.busy
       width: FoamyStyle.iconSize
       height: width
       color: root.foreground
       anchors.verticalCenter: parent.verticalCenter
-      RotationAnimation on rotation {
-        running: root.busy && root.visible && !FoamyMotion.reduceMotion
-        from: 0
-        to: 360
-        duration: FoamyMotion.spin
-        loops: Animation.Infinite
-        onStopped: icon.rotation = 0
-      }
     }
     Text {
       visible: root.text !== ""

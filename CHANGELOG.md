@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1 — 2026-12-05
+
+- Busy buttons and spinning toolbar actions show the shared refresh glyph and restore their action icon when work finishes. Use `FoamyBusyIcon` for standalone indicators.
+
 ## 0.18.0 — 2026-12-05
 
 ### Added

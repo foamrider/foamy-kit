@@ -136,7 +136,7 @@ component instead of restating the rule. `check.sh` lints the rules marked *(lin
   `gapLarge`, icon `iconSize`, name `body`, detail `caption` secondary.
 - **Actions**: `FoamyAction` (28, icon 15, hover fill, tooltip). Settings button =
   `settings: true` (32/16). Destructive: `destructive: true`. Spinners only via
-  `spinning`. Icon actions are for toolbars (header, footer, rows).
+  `spinning`. Use `FoamyBusyIcon` for a loading glyph without a button. Icon actions are for toolbars (header, footer, rows).
 - **Title actions**: `FoamyTitleAction` where a title names what the user
   changes from a menu (an editor's place, in the compact band or a pane's
   header): mark, text, chevron, hover fill, the keys' ring; Enter or Space
@@ -148,7 +148,7 @@ component instead of restating the rule. `check.sh` lints the rules marked *(lin
   filled or bordered surface that reads as a button — `secondary` (default,
   field fill + border), `primary` (accent fill, at most one per form),
   `destructive` (urgent tint + border); label `body`, optional icon, height
-  `controlHeight`, `busy` spins. Never a bare text or a FoamyAction label for a
+  `controlHeight`. While `busy`, the button shows the kit’s refresh glyph, static under reduced motion. Never a bare text or a FoamyAction label for a
   form action. Not active, a button stays readable: inert (`actionEnabled:
   false`) at 4.5:1, disabled (`enabled: false`) at 3:1, each weaker than the
   one before. A dark-ink primary in a dark theme keeps its ink when inert

@@ -595,13 +595,30 @@ ShellRoot {
     var ta = page.toggleA
     ev.mouseClick(ta, ta.width / 2, ta.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
     check(shell.toggleClicks === 1 && !ta.checked, "click emits clicked, never flips checked " + shell.toggleClicks)
+    var buttonIcon = findWhere(page.secondary, function (c) {
+      return c.strokeWidth !== undefined
+    })
+    var actionIcon = findWhere(page.forget, function (c) {
+      return c.strokeWidth !== undefined
+    })
     shell.verifying = true
+    page.forget.spinning = true
+    check(buttonIcon.visible && buttonIcon.name === "refresh-cw" && actionIcon.visible && actionIcon.name === "refresh-cw", "busy controls show the kit loading glyph")
     clickCentre(page.secondary)
     check(shell.verifies === 0, "a busy button ignores a click " + shell.verifies)
-    shell.verifying = false
-    clickCentre(page.secondary)
-    check(shell.verifies === 1, "no longer busy, the same click verifies " + shell.verifies)
-    shell.destructivePressed()
+    wait.waitFor(function () {
+      return buttonIcon.rotation > 0 && actionIcon.rotation > 0
+    }, 3000, function () {
+      Style.reduceMotion = true
+      check(buttonIcon.rotation === 0 && actionIcon.rotation === 0 && buttonIcon.name === "refresh-cw" && actionIcon.name === "refresh-cw", "reduced motion keeps a stationary loading glyph")
+      shell.verifying = false
+      page.forget.spinning = false
+      Style.reduceMotion = false
+      check(buttonIcon.name === "check" && actionIcon.name === "trash" && buttonIcon.rotation === 0 && actionIcon.rotation === 0, "settled controls restore their upright action glyphs")
+      clickCentre(page.secondary)
+      check(shell.verifies === 1, "no longer busy, the same click verifies " + shell.verifies)
+      shell.destructivePressed()
+    }, tag + " both loading glyphs turn")
   }
 
   // Calls then() once `item`'s fill has stopped animating (the same colour
