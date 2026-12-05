@@ -20,9 +20,11 @@ outside it, or for more than it does:
   with hostenv.ProcessGroup(["qs", "-p", str(app)], env=env) as shell:  # its own qs, killed with
       shell.wait(60)                                 # everything its Processes started
 
-The Omarchy tree is the installed /usr/share/omarchy (its shell/ is 4.5):
-OMARCHY_TEST_ROOT (a tree with shell/ and default/) selects another one;
-FOAMY_HOST_45 or OMARCHY_SHELL_PATH (a shell/ directory) select its parent.
+The Omarchy tree is the installed /usr/share/omarchy: OMARCHY_TEST_ROOT (a
+tree with shell/ and default/) selects another one; FOAMY_HOST_45 or
+OMARCHY_SHELL_PATH (a shell/ directory) select its parent. The tree only
+says which bin directories to block and which data to expose; which release
+a run simulates is the harness's choice (harness.resolve_host()).
 Standard library only.
 """
 

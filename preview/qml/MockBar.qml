@@ -3,7 +3,8 @@ import qs.Commons as Commons
 
 // The `bar` a third-party bar widget receives (Ui/PluginBarApi): scalar
 // state plus popout coordination. barSize only; no barSizeFor, exactly like
-// the 4.5 plugin facade. MockFullBar adds barSizeFor. The colours are the
+// the 4.5 and 4.6 plugin facades. MockFullBar adds barSizeFor. barHidden and
+// sessionLocked are 4.6's; centerSectionRevealHeld is 4.5's. The colours are the
 // theme's bar colours, as the host's Bar.qml binds them, so host parts a
 // popup draws in them (PanelSlider) look as they do on the host.
 QtObject {
@@ -21,6 +22,8 @@ QtObject {
   property bool transparent: false
   property bool foregroundAnimationEnabled: true
   property bool centerSectionRevealHeld: false
+  property bool barHidden: false
+  property bool sessionLocked: false
   property bool traySectionDragActive: false
   property bool traySectionPopoutOpen: false
   property var activePopout: null

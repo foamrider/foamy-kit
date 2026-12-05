@@ -47,7 +47,7 @@ echo "session-bus=$?"
 
 
 def probe(**options):
-    run = harness.Run("4.5", SHELL, prefix="foamy-kit-isolation-", **options)
+    run = harness.Run(harness.INSTALLED, SHELL, prefix="foamy-kit-isolation-", **options)
     run.env["FOAMY_PROBE"] = PROBE
     run.run(timeout=30)
     path = run.out / "probe.txt"
@@ -180,7 +180,7 @@ def main():
         )
         run.cleanup()
         try:
-            harness.Run("4.5", SHELL, system_bus="host")
+            harness.Run(harness.INSTALLED, SHELL, system_bus="host")
             refused = False
         except ValueError:
             refused = True
@@ -196,7 +196,7 @@ def main():
             ("an Omarchy bin dir added back", lambda run: f"{run.env['PATH']}:{omarchy_tree}/bin", "Omarchy's bin"),
         )
         for label, path, words in cases:
-            run = harness.Run("4.5", SHELL, prefix="foamy-kit-isolation-path-")
+            run = harness.Run(harness.INSTALLED, SHELL, prefix="foamy-kit-isolation-path-")
             run.env["PATH"] = path(run)
             try:
                 run.start()
@@ -205,7 +205,7 @@ def main():
                 message = str(error)
             ok &= report(f"start() refuses {label}", words in message and run.process is None, message)
             run.cleanup()
-        run = harness.Run("4.5", SHELL, prefix="foamy-kit-isolation-path-")
+        run = harness.Run(harness.INSTALLED, SHELL, prefix="foamy-kit-isolation-path-")
         run.env["FOAMY_PROBE"] = PROBE
         run.env["PATH"] = f"{fakes}:{run.env['PATH']}"
         run.run(timeout=30)

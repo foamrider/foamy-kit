@@ -197,6 +197,30 @@ def render_tests():
             detail,
         )
 
+        # On a bottom or right bar the card hangs above or left of the strip.
+        # On 4.6 the bar window is the strip alone, so its anchor rect is
+        # not screen coordinates: the copy must still land next to the bar.
+        for position in ("bottom", "right"):
+            edge_out = out_root / host / f"menu-{position}"
+            shots = render.render(plugin, host, edge_out, preview=plugin / "preview/MenuPreview.qml", position=position)
+            at = dict((p.name, i) for p, i in shots or []).get("menu.png", "")
+            found = re.search(r"(\d+)x(\d+) at (-?\d+),(-?\d+)", at)
+            w, h, x, y = (int(v) for v in found.groups()) if found else (0, 0, -1, -1)
+            # PopupCard hangs from the bar button (22 px, centred in the 34 px
+            # strip): the card ends within 16 px of the button, clear of it.
+            button = 34 - (34 - 22) // 2
+            if position == "bottom":
+                placed = 0 <= y and 1080 - button - 16 <= y + h <= 1080 - button and 0 <= x <= 1920 - w
+            else:
+                placed = 0 <= x and 1920 - button - 16 <= x + w <= 1920 - button and 0 <= y <= 1080 - h
+            ok &= report(f"card preview {host}: on a {position} bar the menu card sits next to the strip", placed, at)
+            shown, detail = card_on_screen(edge_out / "menu-screen.png", edge_out / "menu.png", x, y)
+            ok &= report(
+                f"card preview {host}: on a {position} bar the screen shot shows the card where it is placed",
+                shots is not None and shown,
+                detail,
+            )
+
         # A service-only preview: no bar or anchor declared, toast in screen coordinates.
         service_out = out_root / host / "service"
         shots = render.render(plugin, host, service_out, preview=plugin / "preview/ServicePreview.qml")

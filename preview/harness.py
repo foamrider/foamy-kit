@@ -70,6 +70,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -82,7 +83,6 @@ def _load_hostenv():
     """The kit's preview/hostenv.py, by path: a plugin's own tests/hostenv.py
     imported earlier must not stand in for it."""
     import importlib.util
-    import sys
 
     spec = importlib.util.spec_from_file_location("foamy_kit_hostenv", PREVIEW / "hostenv.py")
     module = importlib.util.module_from_spec(spec)
@@ -92,16 +92,6 @@ def _load_hostenv():
 
 
 hostenv = _load_hostenv()
-# Host shells: Omarchy 4.5 only, the installed one (FOAMY_HOST_45 overrides).
-# 4.0 support ended with kit 0.9.0: asking for it fails with a clear message,
-# and available_hosts() prints a SKIP line for it, so a plugin test that still
-# lists 4.0 keeps running its 4.5 cases. FOAMY_HOST_40 is ignored.
-KNOWN_HOSTS = ("4.5",)
-RETIRED_HOSTS = {
-    "4.0": "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 tests 4.5 only; FOAMY_HOST_40 is ignored); "
-    "drop the 4.0 case"
-}
-HOSTS = {"4.5": Path(os.environ.get("FOAMY_HOST_45") or "/usr/share/omarchy/shell")}
 SCREEN = (1920, 1080)
 SOCKET_PATH_MAX = hostenv.SOCKET_PATH_MAX
 QS_IPC_SOCKET = hostenv.QS_IPC_SOCKET
@@ -185,44 +175,258 @@ def _socket_dir():
 
 
 def host_variable(name):
-    """The environment variable that points at host `name` (FOAMY_HOST_45)."""
+    """The environment variable that points at host `name` (FOAMY_HOST_46)."""
     return f"FOAMY_HOST_{name.replace('.', '')}"
 
 
-def host_problem(name):
-    """Why host `name` can't be used, or None when it can."""
-    if name in RETIRED_HOSTS:
-        return RETIRED_HOSTS[name]
-    if name not in KNOWN_HOSTS:
-        return f"unknown host {name!r}; use one of {', '.join(KNOWN_HOSTS)}"
-    path = HOSTS[name]
+# Host shells. A host name is an Omarchy release whose shell the harness
+# knows how to simulate ("4.5", "4.6"); INSTALLED is the installed shell,
+# whatever release it is. The installed release comes from the package
+# manager's record of the `omarchy` package (pacman's local database), never
+# from /usr/share/omarchy/version, which the package leaves stale.
+# FOAMY_HOST_45 / FOAMY_HOST_46 point at a shell of that release (an
+# extracted package's usr/share/omarchy/shell). An override that is the
+# installed shell of another release (a symlink, a bind mount, a copy) is
+# ignored with a note, and one inside an extracted package whose .PKGINFO
+# names another release, or whose Bar.qml draws the other bar window shape,
+# is refused, so a run is never labelled with a release it does not run.
+#
+# Legacy: plugin tests written for 4.5 call Run("4.5") literally. Until they
+# move to available_hosts() or INSTALLED, a non-strict "4.5" with no 4.5
+# shell runs on the installed shell under its own name (run.host_name,
+# FOAMY_HOST), with a note on stderr. Remove the alias once no plugin passes
+# "4.5" literally. Strict callers (render.py --host 4.5) get 4.5 or an error.
+# 4.0 support ended with kit 0.9.0: asking for it fails with a clear message;
+# FOAMY_HOST_40 is ignored.
+INSTALLED = "installed"
+KNOWN_HOSTS = ("4.5", "4.6")
+LEGACY_HOST = "4.5"
+RETIRED_HOSTS = {
+    "4.0": "Omarchy 4.0 is no longer supported (foamy-kit 0.9.0 dropped it; FOAMY_HOST_40 is ignored); "
+    "drop the 4.0 case"
+}
+# How each release's bar window is shaped: 4.5 maps one window over the
+# whole screen and paints the strip inside it; 4.6 maps a window the size of
+# the strip on its edge. ScreenSim builds the matching window
+# (FOAMY_BAR_WINDOW).
+BAR_WINDOW = {"4.5": "screen", "4.6": "strip"}
+# The root the installed system lives under (pacman's --root); tests point it
+# at a fake root.
+PACKAGE_ROOT = Path(os.environ.get("FOAMY_PACKAGE_ROOT") or "/")
+INSTALLED_SHELL = PACKAGE_ROOT / "usr/share/omarchy/shell"
+# Files whose bytes tell two shell trees apart (the bar and popup geometry).
+_FINGERPRINT = ("Ui/KeyboardPanel.qml", "Ui/PopupCard.qml", "plugins/bar/Bar.qml")
+_NOTED = set()
+
+
+def _note(text):
+    if text not in _NOTED:
+        _NOTED.add(text)
+        print(f"harness: {text}", file=sys.stderr, flush=True)
+
+
+def release_of(version):
+    """'4.6.0-1' -> '4.6'; None for a version that is not major.minor[...]."""
+    match = re.fullmatch(r"(\d+)\.(\d+)(?:[.\w+~-]*)", version or "")
+    return f"{match.group(1)}.{match.group(2)}" if match else None
+
+
+def _package_fields(text):
+    """pacman `desc` fields: {"NAME": ["omarchy"], "VERSION": ["4.6.0-1"], …}."""
+    fields, key = {}, None
+    for line in text.splitlines():
+        if line.startswith("%") and line.endswith("%") and len(line) > 2:
+            key = line[1:-1]
+            fields[key] = []
+        elif line and key:
+            fields[key].append(line)
+        elif not line:
+            key = None
+    return fields
+
+
+def installed_package():
+    """(version, problem): the installed `omarchy` package's version from
+    pacman's local database under PACKAGE_ROOT, or why it can't be told."""
+    db = PACKAGE_ROOT / "var/lib/pacman/local"
+    found = []
+    try:
+        entries = sorted(db.glob("omarchy-*/desc"))
+    except OSError as error:
+        return None, f"cannot read the package database {db}: {error}"
+    for desc in entries:
+        try:
+            fields = _package_fields(desc.read_text(encoding="utf-8", errors="replace"))
+        except OSError as error:
+            return None, f"cannot read {desc}: {error}"
+        if fields.get("NAME") == ["omarchy"] and len(fields.get("VERSION", [])) == 1:
+            found.append(fields["VERSION"][0])
+    if not found:
+        return None, f"no installed omarchy package in {db}; set {host_variable('4.6')} or {host_variable('4.5')}"
+    if len(found) > 1:
+        return None, f"several omarchy packages in {db}: {', '.join(found)}"
+    return found[0], None
+
+
+def installed_host():
+    """(release, problem): the installed shell's release, e.g. "4.6"."""
+    version, problem = installed_package()
+    if problem:
+        return None, problem
+    release = release_of(version)
+    if release not in KNOWN_HOSTS:
+        return (
+            None,
+            f"the installed shell is Omarchy {version}, which the harness does not know (known: {', '.join(KNOWN_HOSTS)})",
+        )
+    if not (INSTALLED_SHELL / "Commons").is_dir() or not (INSTALLED_SHELL / "Ui").is_dir():
+        return None, f"the omarchy {version} package is installed but {INSTALLED_SHELL} has no shell"
+    shape = _bar_window_of(INSTALLED_SHELL)
+    if shape is not None and shape != BAR_WINDOW[release]:
+        return None, f"the omarchy package says {version}, but {INSTALLED_SHELL} draws a {shape} bar window"
+    return release, None
+
+
+def _same_tree(a, b):
+    """True when `a` is the shell tree `b`: the same directory (symlink, bind
+    mount) or a copy with the same geometry files."""
+    try:
+        if os.path.samefile(a, b):
+            return True
+    except OSError:
+        return False
+    try:
+        return all((a / name).read_bytes() == (b / name).read_bytes() for name in _FINGERPRINT)
+    except OSError:
+        return False
+
+
+def _packaged_release(shell):
+    """The release an extracted package's .PKGINFO names for `shell` (its
+    usr/share/omarchy/shell), or None when there is no .PKGINFO."""
+    parents = Path(shell).resolve().parents
+    # <root>/usr/share/omarchy/shell: the package root is four levels up.
+    info = parents[3] / ".PKGINFO" if len(parents) > 3 else None
+    try:
+        text = info.read_text(encoding="utf-8", errors="replace") if info else ""
+    except OSError:
+        return None
+    names = re.findall(r"^pkgname = (.+)$", text, re.M)
+    versions = re.findall(r"^pkgver = (.+)$", text, re.M)
+    if names != ["omarchy"] or len(versions) != 1:
+        return None
+    return release_of(versions[0]) or versions[0]
+
+
+# How a shell's own Bar.qml sizes its bar window: 4.6 sizes the surface to
+# the strip (surfaceThickness), 4.5 to the screen. A tree with neither line
+# says nothing, and its variable is trusted.
+_BAR_WINDOW_MARKERS = {
+    "strip": "property int surfaceThickness",
+    "screen": "implicitHeight: root.vertical ? 0 : (screen ? screen.height : thickness)",
+}
+
+
+def _bar_window_of(shell):
+    """The bar window shape `shell`'s Bar.qml draws: "strip", "screen" or None."""
+    try:
+        text = (Path(shell) / "plugins/bar/Bar.qml").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    shapes = [shape for shape, marker in _BAR_WINDOW_MARKERS.items() if marker in text]
+    return shapes[0] if len(shapes) == 1 else None
+
+
+def _override(name):
+    """(path, problem) for FOAMY_HOST_<name>; (None, None) when it is unset
+    or is the installed shell of another release (ignored with a note)."""
+    value = os.environ.get(host_variable(name))
+    if not value:
+        return None, None
+    path = Path(value)
     if not (path / "Commons").is_dir() or not (path / "Ui").is_dir():
-        return f"host {name} not found at {path} (set {host_variable(name)})"
-    return None
+        return None, f"host {name} not found at {path} (set {host_variable(name)})"
+    packaged = _packaged_release(path)
+    if packaged is not None and packaged != name:
+        return None, f"{host_variable(name)}={path} is Omarchy {packaged} (its .PKGINFO), not {name}"
+    installed, _ = installed_host()
+    if installed is not None and installed != name and _same_tree(path, INSTALLED_SHELL):
+        _note(f"{host_variable(name)}={path} is the installed shell, which is Omarchy {installed}; ignored")
+        return None, None
+    shape = _bar_window_of(path)
+    if shape is not None and shape != BAR_WINDOW[name]:
+        return None, f"{host_variable(name)}={path} draws a {shape} bar window, which Omarchy {name} does not"
+    return path, None
 
 
-def available_hosts(wanted=KNOWN_HOSTS, what="", require=True):
-    """The hosts of `wanted` that can be used, in order. Prints a `SKIP` line
-    (naming `what`, the check or render being skipped) for each other one, e.g.
-    a retired 4.0. With `require`, none usable is an error, so a run without
-    any host fails instead of passing on SKIPs."""
+def resolve_host(name, strict=False):
+    """(release, shell path, problem) for a host selector: INSTALLED, a known
+    release, or (not strict) the legacy "4.5" alias described above."""
+    if name in RETIRED_HOSTS:
+        return None, None, RETIRED_HOSTS[name]
+    if name == INSTALLED:
+        installed, problem = installed_host()
+        return (installed, INSTALLED_SHELL, None) if installed else (None, None, problem)
+    if name not in KNOWN_HOSTS:
+        return None, None, f"unknown host {name!r}; use {INSTALLED!r} or one of {', '.join(KNOWN_HOSTS)}"
+    path, problem = _override(name)
+    if problem:
+        return None, None, problem
+    if path is not None:
+        return name, path, None
+    installed, problem = installed_host()
+    if installed == name:
+        return name, INSTALLED_SHELL, None
+    if installed is None:
+        return None, None, f"no Omarchy {name} shell: {problem}"
+    if name == LEGACY_HOST and not strict:
+        _note(
+            f"host {name!r} asked for, but the installed shell is Omarchy {installed} and "
+            f"{host_variable(name)} names no {name} shell: this run uses Omarchy {installed} and is labelled {installed}. "
+            f"Pass harness.INSTALLED or harness.available_hosts(), or set {host_variable(name)} to a {name} shell"
+        )
+        return installed, INSTALLED_SHELL, None
+    return (
+        None,
+        None,
+        (
+            f"no Omarchy {name} shell: the installed shell is Omarchy {installed}; "
+            f"set {host_variable(name)} to an extracted {name} shell"
+        ),
+    )
+
+
+def default_hosts():
+    """The installed release plus every release whose FOAMY_HOST_* is set."""
+    wanted = [INSTALLED] if installed_host()[0] else []
+    return wanted + [name for name in KNOWN_HOSTS if os.environ.get(host_variable(name))]
+
+
+def available_hosts(wanted=None, what="", require=True, strict=False):
+    """The usable releases among `wanted` (default: default_hosts()), in
+    order, each once. Prints a `SKIP` line (naming `what`, the check or
+    render being skipped) for each other one, e.g. a retired 4.0. With
+    `require`, none usable is an error, so a run without any host fails
+    instead of passing on SKIPs."""
     usable = []
-    for name in wanted:
-        problem = host_problem(name)
+    for name in default_hosts() if wanted is None else wanted:
+        release, _, problem = resolve_host(name, strict)
         if problem is None:
-            usable.append(name)
+            if release not in usable:
+                usable.append(release)
         else:
             print(f"SKIP {what + ' ' if what else ''}on {name}: {problem}", flush=True)
     if require and not usable:
-        raise SystemExit(f"no usable host among {', '.join(wanted)}")
+        listed = ", ".join(default_hosts() if wanted is None else wanted) or "the installed shell"
+        raise SystemExit(f"no usable host among {listed}")
     return usable
 
 
-def host_dir(name):
-    problem = host_problem(name)
+def host_dir(name, strict=False):
+    release, path, problem = resolve_host(name, strict)
     if problem:
         raise SystemExit(problem)
-    return HOSTS[name]
+    return release, path
 
 
 def _code_only(line):
@@ -328,8 +532,11 @@ class Run:
         fakebin=None,
         scale=1.0,
         system_bus="none",
+        strict=False,
     ):
-        self.host_name = host
+        # The release this run simulates: a legacy "4.5" on a 4.6 install
+        # becomes "4.6" here, and FOAMY_HOST / FOAMY_BAR_WINDOW follow it.
+        self.host_name, self.host = host_dir(host, strict)
         # Display scale (the screen's device pixel ratio): 1.25 renders what a
         # 125 % output shows, at 1.25x the pixels.
         self.scale = float(scale or 1.0)
@@ -342,7 +549,6 @@ class Run:
         self.system_bus_process = None
         self.log = ""
         self.ok = False
-        self.host = host_dir(host)
         self.sockets = _socket_dir()
         self.base = Path(tempfile.mkdtemp(prefix=f"{prefix}{os.getpid()}-"))
         self.root = self.base / "shell"
@@ -500,6 +706,7 @@ class Run:
                 "OMARCHY_LANGUAGE_FILE": str(language_file),
                 "FOAMY_OUT": str(self.out),
                 "FOAMY_HOST": self.host_name,
+                "FOAMY_BAR_WINDOW": BAR_WINDOW[self.host_name],
                 "FOAMY_SCALE": str(self.scale),
                 **({"QT_SCALE_FACTOR": str(self.scale)} if self.scale != 1.0 else {}),
                 # A dead address until start() brings up the private bus.
@@ -728,8 +935,6 @@ def gc(tmp=None, dry_run=False):
 
 
 if __name__ == "__main__":
-    import sys
-
     if sys.argv[1:2] == ["--gc"]:
         for path in gc(dry_run="--dry-run" in sys.argv):
             print(f"removed {path}")

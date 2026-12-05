@@ -4,7 +4,7 @@ import qs.Ui
 
 // The foamy xdg-popup card (menus, hover cards): the host's qs.Ui.PopupCard
 // with the foamy radius and border applied from outside, the same way
-// FoamyPopup wraps KeyboardPanel. 4.5 places it by bar.barSizeFor/barSize,
+// FoamyPopup wraps KeyboardPanel. The host places it by bar.barSizeFor/barSize,
 // grows it from 0.97 and mirrors it in RTL.
 //
 // API (everything PopupCard has: anchorItem, bar, owner, open, centerOnBar,

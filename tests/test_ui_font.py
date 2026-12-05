@@ -54,7 +54,9 @@ def installed(env=None):
 
 def measure(plugin, tag, fontconfig=None):
     """(FOAMY FONT data, {name: pixel reader}) of one run, or None if it failed."""
-    r = harness.Run("4.5", (KIT_ROOT / "tests/qml/UiFont.qml").read_text(), plugin=plugin, prefix="foamy-kit-uifont-")
+    r = harness.Run(
+        harness.INSTALLED, (KIT_ROOT / "tests/qml/UiFont.qml").read_text(), plugin=plugin, prefix="foamy-kit-uifont-"
+    )
     try:
         r.env["FOAMY_TAG"] = tag
         if fontconfig:
