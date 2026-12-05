@@ -163,6 +163,9 @@ ShellRoot {
       // Real pastes through kit/clipboard.sh (refusedPastes()).
       FoamyNumberField {
         id: pasteNumber
+        compact: true
+        property var saved: []
+        onCommitted: v => saved = saved.concat([v])
         width: 300
         value: 20
         from: 1
@@ -181,6 +184,8 @@ ShellRoot {
       }
       FoamyNumberField {
         id: decimalField
+        property var saved: []
+        onCommitted: v => saved = saved.concat([v])
         width: 300
         value: 2.5
         from: 0
@@ -1032,6 +1037,97 @@ ShellRoot {
       return !input.pasteRunning
     }, 10000, then, "the paste ends")
   }
+  function numericPastes(then) {
+    const input = pasteNumber.field
+    const line = findNamed(pasteNumber, "foamyFieldError")
+    const tooLarge = "Clipboard text is too large or contains invalid characters."
+    input.focusInput()
+    input.selectAll()
+    type("20")
+    key(Qt.Key_End)
+    setClipboard("text:000429", function () {
+      paste(input, function () {
+        eq([input.text, input.selectionStart, input.selectionEnd, line.text], ["20", 2, 2, tooLarge], "an oversized paste at the caret preserves the draft and reports the error")
+        input.selectAll()
+        paste(input, function () {
+          eq([input.text, input.selectionStart, input.selectionEnd, line.text], ["20", 0, 2, tooLarge], "replacing the selection rejects the entire 000429")
+          key(Qt.Key_Return)
+          eq(pasteNumber.saved, [], "Enter after rejection cannot commit a truncated number")
+          input.selectAll()
+          setClipboard("text:00042", function () {
+            paste(input, function () {
+              eq([input.text, line.text], ["00042", ""], "a replacement that exactly fits clears the error")
+              key(Qt.Key_Return)
+              eq(pasteNumber.saved, [42], "only the complete valid replacement commits")
+              numberInputHooks(then)
+            })
+          })
+        })
+      })
+    })
+  }
+  function numberInputHooks(then) {
+    const input = pasteNumber.field
+    const hooks = "validatePaste" in input && "resetEdit" in input
+    check(hooks, "an inline spin box can validate a proposed paste and reset ownership")
+    if (!hooks) {
+      then()
+      return
+    }
+    let proposals = []
+    input.validatePaste = function (proposed) {
+      proposals.push(proposed)
+      return proposed === "97" ? "Choose a different number" : ""
+    }
+    input.selectAll()
+    type("27")
+    const digits = findNamed(input, "foamyNumberDigits")
+    const alignment = input.horizontalAlignment
+    input.horizontalAlignment = input.LayoutMirroring.enabled ? Text.AlignLeft : Text.AlignRight
+    input.move(input.text.length, false)
+    check(digits.x + digits.caretX + 1 <= digits.parent.width, "the end caret fits after a short right-aligned number")
+    input.horizontalAlignment = alignment
+    input.select(0, 1)
+    setClipboard("text:000429", function () {
+      paste(input, function () {
+        eq(proposals, [], "the length limit rejects oversized replacements before custom validation")
+        setClipboard("text:9", function () {
+          paste(input, function () {
+            eq([proposals, input.text, input.selectedText, input.pasteError], [["97"], "27", "2", "Choose a different number"], "the validator sees the whole proposed text and a refusal preserves the selection")
+            ev.keyClick(Qt.Key_2, Qt.NoModifier, -1)
+            eq([input.text, input.pasteError], ["27", ""], "typing the selected digit clears the previous paste error")
+            ev.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+            ev.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+            eq(input.text, "2", "a refused custom paste adds no undo entry")
+            ev.keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier, -1)
+            input.select(0, 1)
+            setClipboard("text:8", function () {
+              paste(input, function () {
+                eq([input.text, input.pasteError, proposals], ["87", "", ["97", "87"]], "a valid replacement clears the custom diagnostic")
+                ev.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+                setClipboard("delayed", function () {
+                  ev.keyClick(Qt.Key_V, Qt.ControlModifier, -1)
+                  check(input.pasteRunning, "a paste is pending during the owner change")
+                  input.resetEdit("27")
+                  wait.waitFor(function () {
+                    return !input.pasteRunning
+                  }, 5000, function () {
+                    eq([input.text, input.pasteError, proposals], ["27", "", ["97", "87"]], "the owner change drops the old paste without a diagnostic")
+                    ev.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+                    eq(input.text, "27", "resetting an identical value clears undo")
+                    ev.keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier, -1)
+                    eq(input.text, "27", "resetting an identical value clears redo")
+                    input.validatePaste = null
+                    then()
+                  }, "the old owner's paste stops")
+                })
+              })
+            })
+          })
+        })
+      })
+    })
+  }
   // A refused paste is the field's newest news: it replaces the error the
   // field shows for its draft (a number out of range, a text too long).
   function refusedPastes(then) {
@@ -1055,7 +1151,7 @@ ShellRoot {
           check(textLine !== null && textLine.visible && textLine.text === tooLarge, "a refused paste into a text field replaces its validation error: " + (textLine ? textLine.text : "no error line"))
           eq(shell.textPasteMessages, [tooLarge], "a text field reports a refused paste (pasteFailed)")
           longField.focusInput()
-          then()
+          numericPastes(then)
         })
       })
     })
@@ -1280,6 +1376,24 @@ ShellRoot {
     numberField.cancelEdit()
     eq([numberField.parse("٤٢"), numberField.parse("42"), numberField.parse("1.5")], [42, 42, NaN], "language digits parse; integers only when decimals is 0")
     eq([decimalField.parse("2,5"), decimalField.parse("2.56")], [2.5, 2.6], "decimal comma accepted, rounded to decimals")
+
+    const spin = decimalField.field
+    check(spin.Accessible.role === Accessible.SpinBox, "numeric edits expose a spin box")
+    if (spin.Accessible.role === Accessible.SpinBox) {
+      spin.value = 4.3
+      eq([spin.text, decimalField.saved], ["4.3", [4.3]], "setting the accessible value commits an exact off-step decimal")
+      spin.value = 12
+      spin.value = 4.32
+      eq([spin.value, decimalField.saved], [4.3, [4.3]], "out-of-range and unrepresentable accessible values preserve the draft")
+      spin.focusInput()
+      spin.selectAll()
+      type("7")
+      ev.keyClick(Qt.Key_Z, Qt.ControlModifier, -1)
+      eq(spin.text, "4.3", "undo restores the selected decimal")
+      ev.keyClick(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier, -1)
+      eq(spin.text, "7", "redo restores the replacement")
+      key(Qt.Key_Escape)
+    }
 
     // --- FoamyNumberField: mixed units stack flush (LTR and RTL) ---------------------------
     checkInsets()
@@ -1519,7 +1633,7 @@ ShellRoot {
     check(Math.abs(a[0] - (Style.spacing.controlPaddingX + 1)) <= 1, "LTR: text inset is padding + border " + a[0])
     eq(glyphEdges(ltr.textSetting.field)[0], a[0], "LTR: FoamyTextSettingField text lines up")
     var n = ltr.numberSetting.field
-    eq(n.editorItem.mapToItem(n, n.editorItem.positionToRectangle(0).x, 0).x | 0, a[0], "LTR: FoamyNumberField text lines up")
+    eq(findNamed(n, "foamyNumberDigits").mapToItem(n, 0, 0).x | 0, a[0], "LTR: FoamyNumberField text lines up")
     var c = glyphEdges(rtl.byWidth), d = glyphEdges(rtl.byLayout)
     eq(c, d, "RTL: text ends at the same x whether sized by width or by a layout")
     check(Math.abs(c[1] - (rtl.byWidth.width - Style.spacing.controlPaddingX - 1)) <= 2, "RTL: text sits against the right padding " + c)

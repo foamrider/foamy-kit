@@ -43,7 +43,7 @@ Item {
   function releaseKeys() {
     var window = root.Window.window
     var focused = window ? window.activeFocusItem : null
-    if (!(focused instanceof TextInput) && !(focused instanceof TextEdit))
+    if (!(focused instanceof TextInput) && !(focused instanceof TextEdit) && !(focused && "foamyNumberInput" in focused))
       return false
     var home = homeOf(focused)
     if (!home || home === focused)

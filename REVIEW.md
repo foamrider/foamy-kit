@@ -268,14 +268,16 @@ Use the rows that apply; a QML-only plugin needs no Rust toolchain.
   Quickshell buffers the whole line or stream before QML sees it, and a
   chunk-mode parser can split a UTF-8 character. Bound the producer instead
   (a fixed `head -c` wrapper, or a helper that reads with a limit).
-- Qt reads the whole clipboard text on the UI thread, with no byte cap or
-  total deadline, for its own paste and also when the clipboard changes: an
-  editable `TextInput`, or a `TextField` built on it, reads the text on every
-  change to update `canPaste`, with no paste gesture. Never ship an editable
-  one. Use `SafeTextField` for text fields, or a read-only `TextInput` that
-  the plugin edits itself (foamy-lock's password field). In either case,
-  paste through `FoamyClipboard`. Intercepting the paste keys does not remove
-  the read on change.
+- For inline text, use `SafeTextField` or `SafeTextArea`. Route keyboard,
+  menu and middle-click paste through the bounded clipboard helper. For
+  masked inputs, verify that selection, copy and assistive readback protect
+  the value. Older Qt Quick versions could also read the clipboard on
+  change to update `canPaste`. Qt 6.12.1 checks the offered formats in
+  `QQuickTextInput`. [Qt change](https://github.com/qt/qtdeclarative/commit/ef692a52e3)
+- Review the standard AT-SPI paste method separately. On Qt 6.12.1 the
+  Linux bridge reads the clipboard before calling the editor. Check which
+  process owns the field during editing and describe which paste paths
+  the plugin can bound. [Qt bridge](https://github.com/qt/qtbase/blob/v6.12.1/src/gui/accessible/linux/atspiadaptor.cpp#L2679-L2688)
 - Validate URL schemes, origins and redirects for the intended operation.
   Do not forward credentials across origins. Bound delivered and decompressed
   bytes and decoded image dimensions; a remote `Image.source` or an inline

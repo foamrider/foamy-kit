@@ -543,6 +543,7 @@ case $mode in
   delayed) sleep 0.4; printf later ;;
   loaded) sleep 2.5; printf late ;;
   unicode) printf '%s' "/home/test/Blåbær 📁" ;;
+  text:*) printf '%s' "${mode#text:}" ;;
   empty) ;;
   limit) xs 16384 ;;
   large) xs 16385 ;;
@@ -576,7 +577,7 @@ def clipboard_fakes(folder, env=None):
     "normal" to start) and PATH, `env`'s (default the caller's) with
     `folder` first.
 
-    Modes: normal ("folder"), unicode, empty, limit (16384 bytes), large
+    Modes: normal ("folder"), text:VALUE, unicode, empty, limit (16384 bytes), large
     (16385), nul, lines (CR LF and U+2028), breaks (CR, LF LF, U+2029 and
     a trailing CR LF), long (400 bytes), delayed (0.4
     s), loaded (2.5 s: a paste on a loaded machine), failure (exit 1),
