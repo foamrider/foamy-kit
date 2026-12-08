@@ -1,18 +1,9 @@
 // Unit tests for kit/FoamyI18nText.js, the string code FoamyI18n.qml runs
 // (loaded through kit/node-loader.cjs, the way plugin tests load it).
 const assert = require("assert");
+const test = require("node:test");
 const I18n = require("../kit/node-loader.cjs").load("FoamyI18nText");
 
-let passed = 0;
-function test(name, fn) {
-  try {
-    fn();
-    passed++;
-  } catch (error) {
-    error.message = `${name}: ${error.message}`;
-    throw error;
-  }
-}
 
 test("substitute fills each hole once, values stay literal", () => {
   assert.strictEqual(I18n.substitute("%1 and {name}", ["%2{name}"]), "%2{name} and {name}");
@@ -61,5 +52,3 @@ test("kit/i18n-texts.json lists each text once, under a kit component", () => {
   for (const text of [Prefs.NOT_ALLOWED, Prefs.NO_ENTRY, Prefs.STORED_INVALID])
     assert.ok(under("FoamyPrefs").includes(text), `FoamyPrefs: ${text}`);
 });
-
-console.log(`PASS FoamyI18nText: ${passed} tests`);

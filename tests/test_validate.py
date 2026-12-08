@@ -51,6 +51,18 @@ def main():
     # Adopt the demo plugin's own findings, as a plugin does when it adopts the checks.
     validate(plugin, "--update-baseline")
 
+    branches = "".join(f"if (value === {i}) return {i}\n" for i in range(20))
+    (plugin / "Model.js").write_text(
+        f".pragma library\nfunction pick(value) {{\n{branches}return -1\n}}\n"
+        "function nested(v) { if (v.a) { if (v.b) { if (v.c) { if (v.d) { if (v.e) { return 1 } } } } } return 0 }\n"
+    )
+    code, out = validate(plugin, "--ci", "--only", "oxlint")
+    ok &= report(
+        "CI rejects both excessive complexity and deep nesting in QML-loaded JavaScript",
+        code != 0 and "Model.js: eslint(complexity)" in out and "Model.js: eslint(max-depth)" in out,
+        summary(out),
+    )
+
     # JavaScript: QML directives are read as comments, the code is still linted.
     (plugin / "Model.js").write_text(
         '.pragma library\n.import "Preferences.js" as Prefs\n\n'
