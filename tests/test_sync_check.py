@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import tracemalloc
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -183,7 +184,7 @@ def unsafe_destination_tests(base):
     return ok
 
 
-def obsolete_ownership_tests(base):
+def component_ownership_tests(base):
     plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "obsolete-ownership")
     foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
     original = plugin / "kit/FoamyI18n.qml"
@@ -195,19 +196,25 @@ def obsolete_ownership_tests(base):
     ok = report("a renamed intact stamped backup survives sync", code != 0 and snapshot(plugin) == before, out)
     if backup.exists():
         backup.rename(original)
-    # An old pathname in the lock can also hold a different, correctly stamped body.
+    # Retaining and dropping a component both require proof of its previous contents.
+    version = foamykit.kit_version()
     for label, data in (
         ("another file's valid stamp and body", (plugin / "kit/qmldir").read_bytes()),
+        ("a different correctly stamped body", foamykit.stamped(original.name, b"// local copy\n", version)),
+        ("a different stamped version", original_data.replace(version.encode(), b"previous", 1)),
         ("an edited stamp line", original_data.replace(b"do not edit", b"keep my copy")),
         ("a removed stamp", foamykit.read_stamp(original_data)[2]),
     ):
         case = shutil.copytree(plugin, base / label)
         (case / original.relative_to(plugin)).write_bytes(data)
         before = snapshot(case)
-        code, out = sh(SYNC, "--no-validate", "--components", "FoamyStyle", str(case))
-        ok &= report(
-            f"sync preserves {label} at an obsolete locked pathname", code != 0 and snapshot(case) == before, out
-        )
+        for component in ("FoamyStyle", "FoamyI18n"):
+            code, out = sh(SYNC, "--no-validate", "--components", component, str(case))
+            ok &= report(
+                f"sync preserves {label} when selecting {component}",
+                code != 0 and original.name in out and snapshot(case) == before,
+                out,
+            )
     return ok
 
 
@@ -282,6 +289,34 @@ def overlapping_sync_test(base):
     return report("a second forced sync cannot mutate the first sync's tree", rejected == [True])
 
 
+def locked_root_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "locked-root")
+    moved = base / "renamed-root"
+    replacement = base / "next-root"
+    replacement.mkdir()
+    before = snapshot(replacement)
+    lock = fcntl.flock
+
+    def rename_after_lock(fd, operation):
+        lock(fd, operation)
+        plugin.rename(moved)
+        replacement.rename(plugin)
+
+    validator = base / "omarchy-plugin-validate"
+    validator.write_text('#!/bin/sh\ntest -f "$1/manifest.json" && touch "$1/validated"\n')
+    validator.chmod(0o755)
+    search_path = "." + os.pathsep + os.environ["PATH"]
+    with chdir(base), patch.object(fcntl, "flock", rename_after_lock), patch.dict(os.environ, PATH=search_path):
+        try:
+            foamykit.sync_plugin(plugin, ["FoamyI18n"])
+        except (OSError, foamykit.KitError) as error:
+            return report("sync and validation use the locked plugin through a rename", False, str(error))
+    return report(
+        "sync and validation use the locked plugin through a rename",
+        snapshot(plugin) == before and (moved / "validated").is_file() and foamykit.verify_plugin(moved) == [],
+    )
+
+
 def publication_tests(base):
     plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "publication")
     foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
@@ -345,12 +380,20 @@ def rollback_race_test(base):
             foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
         except foamykit.KitError as error:
             copies = [p for p in target.parent.rglob("file") if p.read_bytes() == first]
-            return report(
+            ok = report(
                 "a second editor save wins during rollback; sync identifies the first save for recovery",
                 target.read_bytes() == latest and len(copies) == 1 and str(copies[0]) in str(error),
                 str(error),
             )
-    return report("sync reports the conflicting saves", False)
+        else:
+            return report("sync reports the conflicting saves", False)
+    code, out = sh(SYNC, "--no-validate", "--force", "--components", "FoamyStyle", str(plugin))
+    ok &= report(
+        "a forced retry completes without removing the reported recovery copy",
+        code == 0 and len(copies) == 1 and copies[0].is_file() and copies[0].read_bytes() == first,
+        out,
+    )
+    return ok
 
 
 def buffered_writer_tests(base):
@@ -1400,9 +1443,10 @@ def main():
     )
     lock_path.write_text(clean_lock)
     ok &= unsafe_destination_tests(base)
-    ok &= obsolete_ownership_tests(base)
+    ok &= component_ownership_tests(base)
     ok &= concurrent_file_tests(base)
     ok &= overlapping_sync_test(base)
+    ok &= locked_root_test(base)
     ok &= publication_tests(base)
     ok &= rollback_race_test(base)
     ok &= buffered_writer_tests(base)

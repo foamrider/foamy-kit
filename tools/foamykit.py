@@ -47,6 +47,7 @@ from foamy_native import KitError, verify_native  # noqa: E402
 STAMP_TAIL = "— do not edit; change foamy-kit and run sync"
 STAMP_RE = re.compile(r"^(//|#) foamy-kit (\S+) ([0-9a-f]{64}) ")
 LOCK_NAME = "foamy-kit.lock"
+RECOVERY_PREFIX = ".foamy-sync-"
 CHECK_NAME = "tests/kit-check.sh"
 REVIEW_NAME = "REVIEW.md"
 # English texts kit components hand a plugin to translate (paste errors,
@@ -651,7 +652,7 @@ def apply_change(plugin, rel, expected, data, mode=0o644):
     with sync_path(plugin, rel, create=data is not None and expected is None) as path:
         if read_sync_file(path, rel) != expected:
             raise KitError(f"{rel} changed during sync; re-run sync")
-        directory = Path(tempfile.mkdtemp(prefix=".foamy-sync-", dir=path.parent))
+        directory = Path(tempfile.mkdtemp(prefix=RECOVERY_PREFIX, dir=path.parent))
         fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         slot = Path(f"/proc/self/fd/{fd}/file")
         published = None
@@ -679,39 +680,42 @@ def apply_change(plugin, rel, expected, data, mode=0o644):
 
 
 def check_owned(rel, original, planned, lock, whole_files):
-    owned = lock["files"] if lock else {}
-    if planned is None:
-        # A valid stamp can be copied to another name. Obsolete paths need
-        # the previous lock, the generated stamp and its actual body digest.
-        stamp = original.stamp
-        if stamp:
-            version, claimed, digest, canonical = stamp
-            if canonical and version == lock["version"] and owned.get(rel) == claimed == digest:
-                return
-        elif rel in whole_files and original.digest == owned.get(rel):
-            return
-        raise KitError(f"{rel} is not a foamy-kit file matching its previous lock entry; preserve it or use --force")
     if original.digest == planned:
         return
-    if original.stamp:
-        _, claimed, digest, _ = original.stamp
-        if claimed != digest:
-            raise KitError(f"{rel} was edited locally; move the change into foamy-kit or use --force")
-    elif original.digest != owned.get(rel):
-        raise KitError(f"{rel} is not a foamy-kit file (or a copied file was edited); preserve it or use --force")
+    expected = lock["files"].get(rel) if lock else None
+    if rel in whole_files:
+        if original.digest == expected:
+            return
+    elif original.stamp:
+        version, claimed, digest, canonical = original.stamp
+        if lock and canonical and version == lock["version"] and expected == claimed == digest:
+            return
+        if planned is not None:
+            raise KitError(f"{rel} was edited locally or does not match its lock entry; preserve it or use --force")
+    raise KitError(f"{rel} is not a foamy-kit file matching its previous lock entry; preserve it or use --force")
+
+
+def kit_entries(plugin, force):
+    kit = Path(plugin) / "kit"
+    if kit.is_symlink():
+        raise KitError("kit/ is a symlink")
+    for parent, dirs, files in os.walk(kit):
+        for name in dirs + files:
+            path = Path(parent, name)
+            if path.is_symlink():
+                raise KitError(f"{path.relative_to(plugin)} is a symlink")
+        if force:
+            # Displaced files still belong to the editor after the failing sync exits.
+            dirs[:] = [name for name in dirs if not name.startswith(RECOVERY_PREFIX)]
+        for name in files:
+            yield Path(parent, name).relative_to(plugin).as_posix()
 
 
 def sync_preflight(plugin, lock, files, force, components):
     owned = lock["files"] if lock else {}
     destinations = set(files) | set(owned)
-    kit = plugin / "kit"
-    if kit.is_symlink():
-        raise KitError("kit/ is a symlink")
-    for path in kit.rglob("*"):
-        rel = path.relative_to(plugin).as_posix()
-        if path.is_symlink():
-            raise KitError(f"{rel} is a symlink")
-        if not path.is_dir() and rel not in destinations:
+    for rel in kit_entries(plugin, force):
+        if rel not in destinations:
             if not force:
                 raise KitError(
                     f"{rel} is not a foamy-kit file matching its previous lock entry; preserve it or use --force"
@@ -722,6 +726,8 @@ def sync_preflight(plugin, lock, files, force, components):
     }
     originals, removals = {}, []
     for rel in sorted(destinations):
+        if any(part.startswith(RECOVERY_PREFIX) for part in Path(rel).parts[:-1]):
+            raise KitError(f"{rel} is inside a sync recovery directory; check the lock and component list")
         planned = sha256(files[rel]) if rel in files else None
         original = sync_snapshot(plugin, rel, stamp_unless=None if force else planned or "")
         originals[rel] = SyncFile(original.stat, original.digest) if original else None
@@ -789,8 +795,6 @@ def sync_plugin(plugin, names, force=False, dry_run=False, validate=True, out=pr
     plugin = Path(plugin).absolute()
     if plugin.is_symlink():
         raise KitError(f"{plugin} is a symlink")
-    if not (plugin / "manifest.json").is_file():
-        raise KitError(f"{plugin}: not a plugin (no manifest.json)")
     # A second sync must not plan from a partial tree or touch a displaced
     # file that the first sync is still verifying. The directory needs no lockfile.
     directory = os.open(plugin, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -799,12 +803,17 @@ def sync_plugin(plugin, names, force=False, dry_run=False, validate=True, out=pr
             fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise KitError(f"{plugin}: another sync is running") from None
-        return sync_locked(plugin, names, force, dry_run, validate, out, add)
+        # The final dot lets open_contained_dir open the pinned directory with
+        # O_NOFOLLOW. Every child lookup starts here even if the caller's path moves.
+        root = f"/proc/self/fd/{directory}/."
+        if not (Path(root) / "manifest.json").is_file():
+            raise KitError(f"{plugin}: not a plugin (no manifest.json)")
+        return sync_locked(root, plugin.name, names, force, dry_run, validate, out, add)
     finally:
         os.close(directory)
 
 
-def sync_locked(plugin, names, force, dry_run, validate, out, add):
+def sync_locked(plugin, plugin_name, names, force, dry_run, validate, out, add):
     components = load_components()
     old_lock = sync_snapshot(plugin, LOCK_NAME, contents=True)
     lock = parse_lock(old_lock)
@@ -841,17 +850,25 @@ def sync_locked(plugin, names, force, dry_run, validate, out, add):
 
     verb = "would update" if dry_run else "updated"
     if changed:
-        out(f"{plugin.name}: foamy-kit {version}: {verb} {len(changed)} file(s): " + ", ".join(changed))
+        out(f"{plugin_name}: foamy-kit {version}: {verb} {len(changed)} file(s): " + ", ".join(changed))
     else:
-        out(f"{plugin.name}: foamy-kit {version}: up to date ({len(files)} files)")
+        out(f"{plugin_name}: foamy-kit {version}: up to date ({len(files)} files)")
 
     if validate and not dry_run:
         validator = shutil.which("omarchy-plugin-validate") or "/usr/share/omarchy/bin/omarchy-plugin-validate"
         if os.access(validator, os.X_OK):
-            result = subprocess.run([validator, str(plugin)], capture_output=True, text=True, timeout=60)
+            # The validator keeps its caller's working directory and PATH. Give it
+            # a separate handle to the same root so its children cannot retain the lock.
+            fd = os.open(plugin, os.O_PATH | os.O_DIRECTORY)
+            try:
+                result = subprocess.run(
+                    [validator, f"/proc/self/fd/{fd}/."], pass_fds=(fd,), capture_output=True, text=True, timeout=60
+                )
+            finally:
+                os.close(fd)
             if result.returncode != 0:
                 raise KitError(
-                    f"{plugin.name}: omarchy-plugin-validate failed after sync:\n{result.stderr or result.stdout}"
+                    f"{plugin_name}: omarchy-plugin-validate failed after sync:\n{result.stderr or result.stdout}"
                 )
     return changed
 
