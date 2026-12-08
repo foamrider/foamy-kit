@@ -178,7 +178,9 @@ Sync publishes each file separately using Linux atomic rename operations. It
 checks for open writers with a file lease before discarding a displaced file.
 If an editor is still writing or the filesystem cannot grant the lease, sync
 stops and reports where it preserved the file. Close the writer and inspect
-the reported paths before retrying. Earlier files may already be up to date.
+the reported paths before retrying. A forced retry keeps files in
+`.foamy-sync-*` recovery directories. Move those copies out of `kit/` after
+recovery so the integrity check can pass. Earlier files may already be up to date.
 
 `tests/kit-check.sh` is self-contained (bash, sed, sha256sum): it re-hashes
 every stamped file, so a local edit fails the plugin's own test run.
