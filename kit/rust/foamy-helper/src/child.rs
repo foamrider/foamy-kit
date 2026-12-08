@@ -1740,17 +1740,20 @@ mod tests {
 
     #[test]
     fn pipeline_whose_second_stage_cannot_start_kills_the_first() {
-        let dir = crate::fs::tests::TempDir::new("spawn");
-        let a = dir.0.join("a");
-        let error = sh("echo $$ > \"$0\"; exec sleep 30")
-            .arg(&a)
+        // Linux lists children here until they are reaped. Looking at this
+        // test thread avoids racing the child's startup or other test threads.
+        let children = Path::new("/proc/thread-self/children");
+        let before = std::fs::read(children).unwrap();
+        let error = Bounded::new("/bin/sleep")
+            .arg("30")
             .pipe_into(Bounded::new("/nonexistent/foamy"))
             .run()
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NotFound);
-        // The first may not have written its pid before the kill.
-        if a.exists() {
-            assert!(gone(&pids(&a)[0]), "killed and reaped");
-        }
+        assert_eq!(
+            std::fs::read(children).unwrap(),
+            before,
+            "killed and reaped"
+        );
     }
 }
