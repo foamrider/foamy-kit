@@ -10,12 +10,8 @@ The shared code review standard lives in [REVIEW.md](REVIEW.md): structure,
 simplification, linting and dead-code analysis, defensive programming, security
 and validation evidence. Read it before reviewing kit or plugin changes.
 
-foamy-kit is also the home repository for agent work across the plugins.
-Start a session here when a task spans plugins. [AGENTS.md](AGENTS.md) lists
-every plugin with its local path and clone URL, and `check.sh` fails for a
-published plugin (origin on `github.com/foamrider`) that the list leaves out.
-Shared Foamy agent workflows are skills in `.agents/skills/`, linked from
-`.claude/skills/`. `CLAUDE.md` imports `AGENTS.md`.
+Shared Foamy agent workflows live in `.agents/skills/`. See the [plugin list](#plugins)
+for local paths and clone URLs.
 
 Plugins can't share files at runtime (each is a self-contained directory and
 `omarchy-plugin-validate` rejects symlinks), so the kit is **copied** into
@@ -178,6 +174,12 @@ plugin (`--force` discards the edit), refuses unknown files or symlinks in
 `import "kit"` (`import "../kit"` from a subdirectory) and JS with
 `import "kit/FoamyPrefs.js" as Prefs`.
 
+Sync publishes each file separately using Linux atomic rename operations. It
+checks for open writers with a file lease before discarding a displaced file.
+If an editor is still writing or the filesystem cannot grant the lease, sync
+stops and reports where it preserved the file. Close the writer and inspect
+the reported paths before retrying. Earlier files may already be up to date.
+
 `tests/kit-check.sh` is self-contained (bash, sed, sha256sum): it re-hashes
 every stamped file, so a local edit fails the plugin's own test run.
 
@@ -193,7 +195,7 @@ every stamped file, so a local edit fails the plugin's own test run.
 Fails when plugins are on different kit versions, a stamped file, notice or
 `REVIEW.md` was edited, the `AGENTS.md` review block is missing or stale, a
 native helper doesn't match its pin ([Native helpers](#native-helpers)), a
-published plugin is missing from the plugin list in foamy-kit's `AGENTS.md`
+published plugin is missing from the plugin list in foamy-kit's `README.md`
 (not checked with `--lint-only`), a catalog (`i18n/*.json`) lacks a text, or
 has it empty, that a kit component the plugin carries hands it to translate
 (`kit/i18n-texts.json`: the paste failures, the helper's unavailable text,
@@ -229,7 +231,7 @@ under `--ci`) is a SKIP with the reason.
 | `design-lint` | foamy-kit's `check.sh <plugin>`, with the kit at `$FOAMY_KIT` or (not under `--ci`) `~/GitHub/Personal/foamy-kit`; else SKIP with the reason. A `FOAMY_KIT` that is not a kit checkout fails |
 | `qmllint` | `/usr/lib/qt6/bin/qmllint` with `qs` as the Omarchy shell (the installed shell or the configured test tree below) and Qt's QML dir on the import path; every default category, unused imports as errors, Qt Design Studio's categories off (host) |
 | `qmlformat` | `/usr/lib/qt6/bin/qmlformat -s .qmlformat.ini`, compared with each file (host; Qt 6.12's output) |
-| `oxlint` | `.oxlintrc.json` over every `.js`/`.cjs`/`.mjs`. QML-loaded files are linted from a copy in which `.pragma`/`.import` lines are `//` comments (same line numbers); their top-level functions are QML's API, so an unused one is not reported |
+| `oxlint` | Checks every `.js`, `.cjs` and `.mjs` file. Functions above complexity 20 or block depth 4 fail. QML directives are read as comments at their original line numbers. Top-level functions in QML-loaded files are treated as QML entry points. |
 | `ruff`, `ruff-format` | `ruff check` and `ruff format --check` with `ruff.toml` (E, F, W, B, C901 at 15; E402 allowed in `tests/`) |
 | `vulture` | `vulture --min-confidence 60` |
 | `shellcheck` | `bash -n` and `shellcheck -x` on every `*.sh` and shell-shebang script |
@@ -251,40 +253,8 @@ non-ignored files.
   and the pinned tools (node included) come first on `PATH`. Under `--ci`,
   skip only what needs Quickshell or the host: `kit/clipboard.sh`'s shell
   cases (through `hostenv.clipboard_fakes()`) need neither, so a clipboard
-  test runs them there and skips only its QML case:
+  test runs them there and skips only its QML case.
 
-  ```bash
-  #!/bin/bash
-  # tests/suite.sh [--ci] [--fast]: the plugin's own tests.
-  set -uo pipefail
-  cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" || exit 1
-  ci=0
-  fast=0
-  for arg in "$@"; do
-    case $arg in
-      --ci) ci=1 ;;
-      --fast) fast=1 ;;
-      *)
-        echo "suite.sh: unknown argument $arg" >&2
-        exit 2
-        ;;
-    esac
-  done
-  status=0
-  run() {
-    echo "== $*"
-    "$@" || status=1
-  }
-  # test_clipboard.py's QML case skips itself when this is set.
-  if ((ci)); then export FOAMY_SUITE_CI=1; fi
-  run node preferences.test.cjs
-  # kit/clipboard.sh's shell cases (hostenv.clipboard_fakes) need no host.
-  run python3 -I test_clipboard.py
-  if ((! ci && ! fast)); then
-    run python3 -I runtime.py
-  fi
-  exit $status
-  ```
 - `tests/lint/<check>-baseline.txt` (qmllint, oxlint, ruff, vulture,
   shellcheck): the findings that existed when the check was adopted, written
   by `--update-baseline` and reviewed in the commit like code. An entry is
@@ -1298,74 +1268,40 @@ tests/validate.sh --ci       # what CI runs: tests/suite.sh --ci is the node, sy
                              # validate, image-compare and clipboard tests
 ```
 
-`test_validate.py` runs a synced plugin's own `tests/validate.sh`: QML-loaded
-JavaScript linted through its directives, baselines (line shifts, grown
-complexity, fixed entries), kit-owned files left alone, reasons required, a
-missing pinned tool or one at another version, a misspelt check name, the
-suite hook, `--fast` and `--ci`, a local lint config that must extend the
-kit's, and root scripts listed in `foamy-kit.lock` left unlinted. It needs
-`mise install`. `run-all.sh` fails when a test file in `tests/` is not run by
-one of its lines.
+[tests/suite.sh](tests/suite.sh) selects the host-free tests.
+[tests/run-all.sh](tests/run-all.sh) runs the full suite and checks that each
+test file is registered. Set `FOAMY_HOST_45` or `FOAMY_HOST_46` to test an
+additional extracted [host release](#hosts).
 
-Host-based tests run on the installed release, and also on each release
-whose `FOAMY_HOST_45` / `FOAMY_HOST_46` is set (see "Hosts").
-To test both releases on a 4.6 install, set `FOAMY_HOST_45` to an extracted
-4.5 package's `usr/share/omarchy/shell`.
+## Plugins
 
-Runs FoamyPrefs, FoamyText, FoamySchedule and FoamyI18nText unit tests (node, through `kit/node-loader.cjs`), sync/check/lint
-on throwaway copies, the FoamyPopup geometry test (4 bar positions, max
-height, menu padding, `ensureBody()`, the bar window's shape per host, the
-PopupCard on screen next to its icon, plus the old fork: it misplaces in 4.5's
-full-screen bar window, the negative control, and places right in 4.6's strip
-window), runtime tests of i18n/motion/palette with a live theme
-switch/cursor/icon mirroring/leader takeover/IPC (English, Danish, Arabic),
-the 0.2 features (icons, dropdown binding, number and text settings fields
-through real keys, prefs queue inline and CLI with fake `omarchy`, the
-pending-value expiry, IPC preference and peer calls with their failures,
-settings state), the wall clock across the Oslo DST fallback
-(`test_clock.py`), how a prefs-queue CLI save ends
-(`test_lifecycle.py`: exit, failed start, deadline, capped stderr, stopped,
-queue destroyed, an array save's stuck child killed with it so it never
-writes late; and a peer call that can't start), FoamyBoundedCollector on a
-real child's stdout and stderr (`test_collector.py`: the bound over 4 MiB of
-output, `truncated`, order across reads, a surrogate pair at the cut, also
-with more output in a later read, `clear()`), a `qs ipc` argument probe, harness
-leak tests, the demo, menu-card and service previews, and (0.4.0,
-LTR/RTL, scale 1.0 and 1.25) the header overflow menu (`test_menu.py`), the
-centred band, footer, buttons, info note and FoamyPopupCard height
-(`test_components.py`), FoamyButton's inert and disabled labels measured
-from the drawn card in dark, light, a dim red, a mid and a dim accent, and
-read through each change of state, also under the pointer, and their
-see-through fills on a tinted surface (`test_button_states.py`),
-the tab row (`test_tabs.py`: 6 runs that cover every
-pair of LTR/RTL, the standard and wide popup and both scales in dark, plus
-light in both directions), the keys' cursor border on every control
-that takes the cursor and on the buttons the band, header, footer and
-info note own, measured from the drawn card in dark and light, and a
-pointer move inside a control taking the keys' look back while items
-moving under a still pointer do not (`test_keys_border.py`), and wheel scrolling and the settings page's focus
-follow (`test_wheel.py`, which also prints how far Qt's own Flickable gets per
-notch).
-A plain SafeTextField through real keys, the mouse and real pastes
-(`test_text_field.py`: paste races and refusals, undo and redo, scrolling, the
-primary selection by a middle click and by a middle release that reaches the
-editor itself, maximumLength, Shift+Insert, Tab and Return).
-`tests/fixtures/demo-plugin` is a reference plugin built only from the kit.
-FoamyNative (0.5.0): `native.test.cjs` (command builder and the real `bash
-exec` launch: arguments verbatim, exit 126/127) and `test_native.py` (subdirectory
-sync and Rust/TOML stamps, `cargo fmt`/`clippy`/`test` of `foamy-helper`, the
-fixture plugin `tests/fixtures/native-plugin` built for both arches, `--verify`
-and a rebuild at another path byte-identical, check.sh and kit-check.sh on
-pins, tampered, dynamic, wrong-arch and stale binaries, `THIRD_PARTY_NOTICES.md`
-(linked crates only, checksums, shipped texts, an ISC crate's copyright line,
-standard texts for a crate without one, a stale, edited or missing file), the helper's contract
-on x86_64 and on aarch64 through qemu, and `FoamyNative.command` from node and
-from Quickshell's `Process`).
+`check.sh` fails for a published plugin that this list leaves out. Keep one
+line per plugin, in alphabetical order, in the format below.
+
+- foamy-audio (audio outputs, microphones, per-app volume and AirPlay): ~/GitHub/Personal/foamy-audio. Clone from https://github.com/foamrider/foamy-audio.git if missing.
+- foamy-bolt (Logitech receiver and battery status): ~/GitHub/Personal/foamy-bolt. Clone from https://github.com/foamrider/foamy-bolt.git if missing.
+- foamy-clock (clock, calendar and local Evolution agenda): ~/GitHub/Personal/foamy-clock. Clone from https://github.com/foamrider/foamy-clock.git if missing.
+- foamy-github (local Git repository status and actions): ~/GitHub/Personal/foamy-github. Clone from https://github.com/foamrider/foamy-github.git if missing.
+- foamy-idle-suspend (idle sleep policy for battery and AC power): ~/GitHub/Personal/foamy-idle-suspend. Clone from https://github.com/foamrider/foamy-idle-suspend.git if missing.
+- foamy-lock (lock screen with password or fingerprint authentication): ~/GitHub/Personal/foamy-lock. Clone from https://github.com/foamrider/foamy-lock.git if missing.
+- foamy-media (Spotify and YouTube media controls): ~/GitHub/Personal/foamy-media. Clone from https://github.com/foamrider/foamy-media.git if missing.
+- foamy-menu (launcher and Omarchy menu): ~/GitHub/Personal/foamy-menu. Clone from https://github.com/foamrider/foamy-menu.git if missing.
+- foamy-monitor (display arrangement, safe trials and wireless casting): ~/GitHub/Personal/foamy-monitor. Clone from https://github.com/foamrider/foamy-monitor.git if missing.
+- foamy-notification-center (notification history, search and do not disturb): ~/GitHub/Personal/foamy-notification-center. Clone from https://github.com/foamrider/foamy-notification-center.git if missing.
+- foamy-notifications (notification popups): ~/GitHub/Personal/foamy-notifications. Clone from https://github.com/foamrider/foamy-notifications.git if missing.
+- foamy-power (battery status and AC/battery power profiles): ~/GitHub/Personal/foamy-power. Clone from https://github.com/foamrider/foamy-power.git if missing.
+- foamy-syncthing (Syncthing folders and devices, Rust native core): ~/GitHub/Personal/foamy-syncthing. Clone from https://github.com/foamrider/foamy-syncthing.git if missing.
+- foamy-teams (Microsoft Teams account launcher and unread status): ~/GitHub/Personal/foamy-teams. Clone from https://github.com/foamrider/foamy-teams.git if missing.
+- foamy-todoist (Todoist tasks with quick add): ~/GitHub/Personal/foamy-todoist. Clone from https://github.com/foamrider/foamy-todoist.git if missing.
+- foamy-train (direct trains in Norway with live departures): ~/GitHub/Personal/foamy-train. Clone from https://github.com/foamrider/foamy-train.git if missing.
+- foamy-tray (always-visible system tray): ~/GitHub/Personal/foamy-tray. Clone from https://github.com/foamrider/foamy-tray.git if missing.
+- foamy-vitals (system activity, memory, graphics and temperatures): ~/GitHub/Personal/foamy-vitals. Clone from https://github.com/foamrider/foamy-vitals.git if missing.
+- foamy-weather (MET Norway weather and forecast): ~/GitHub/Personal/foamy-weather. Clone from https://github.com/foamrider/foamy-weather.git if missing.
+- foamy-zendesk (Zendesk tickets with OAuth sign-in): ~/GitHub/Personal/foamy-zendesk. Clone from https://github.com/foamrider/foamy-zendesk.git if missing.
 
 ## Versioning
 
 See [CHANGELOG.md](CHANGELOG.md).
-
 
 `VERSION` is the kit version stamped into every copy. Bump it for any change
 under `kit/`, `tools/kit-check.sh.in`, `REVIEW.md`, the tooling files or the

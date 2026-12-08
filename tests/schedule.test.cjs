@@ -2,18 +2,9 @@
 // foamy-train's and foamy-zendesk's model tests), loaded through
 // kit/node-loader.cjs the way plugins load it.
 const assert = require("assert");
+const test = require("node:test");
 const Schedule = require("../kit/node-loader.cjs").load("FoamySchedule");
 
-let passed = 0;
-function test(name, fn) {
-  try {
-    fn();
-    passed++;
-  } catch (error) {
-    error.message = `${name}: ${error.message}`;
-    throw error;
-  }
-}
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 test("ranges: HH:MM-HH:MM, 24:00 only as an end, '' is a day off", () => {
@@ -76,5 +67,3 @@ test("snoozing and resuming override the schedule until the next day", () => {
   assert.strictEqual(Schedule.serializeOverride(null), '{"version":1,"override":null}\n');
   assert.strictEqual(Schedule.serializeOverride({ on: true, until: Infinity }), '{"version":1,"override":null}\n');
 });
-
-console.log(`PASS FoamySchedule: ${passed} tests`);
