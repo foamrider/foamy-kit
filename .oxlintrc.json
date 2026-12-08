@@ -13,6 +13,8 @@
   },
   "env": { "builtin": true, "es2022": true },
   "rules": {
+    "complexity": ["error", 20],
+    "max-depth": ["error", 4],
     // QML imports a .js file's top-level declarations: their callers are in
     // QML, which Oxlint can't see. Local variables and parameters are checked.
     // An unused `catch (error)` binding stays: optional catch binding is not

@@ -1,18 +1,9 @@
 // Unit tests for kit/FoamyText.js (QML JS library, loaded here in node
 // through kit/node-loader.cjs, the way plugins load it).
 const assert = require("assert");
+const test = require("node:test");
 const Text = require("../kit/node-loader.cjs").load("FoamyText");
 
-let passed = 0;
-function test(name, fn) {
-  try {
-    fn();
-    passed++;
-  } catch (error) {
-    error.message = `${name}: ${error.message}`;
-    throw error;
-  }
-}
 
 const E = "…";
 const codePoints = (s) => Array.from(s).length;
@@ -150,5 +141,3 @@ test("bad limits fall back to the tooltip's 100 characters", () => {
   assert.strictEqual(codePoints(Text.cap(long, 0, -3)), 100);
   assert.strictEqual(codePoints(Text.cap(long, "x", NaN)), 100);
 });
-
-console.log(`PASS FoamyText: ${passed} tests`);

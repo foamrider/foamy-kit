@@ -3,6 +3,7 @@
 // offscreen test can compose a preedit. QML has no way to send them, and the
 // offscreen platform loads no input method. tests/test_text_runs.py builds
 // it into a temporary directory (moc, g++, Qt 6 Quick headers).
+#include <limits>
 #include <QtCore/QCoreApplication>
 #include <QtGui/QInputMethodEvent>
 #include <QtQml/qqml.h>
@@ -15,8 +16,10 @@ public:
   using QObject::QObject;
   // Composing: `preedit` shows at the cursor, nothing is committed yet.
   Q_INVOKABLE void compose(QQuickItem *target, const QString &preedit) {
+    if (preedit.size() > std::numeric_limits<int>::max())
+      qFatal("FakeIme preedit exceeds Qt's cursor position limit");
     QList<QInputMethodEvent::Attribute> attributes;
-    attributes << QInputMethodEvent::Attribute(QInputMethodEvent::Cursor, preedit.length(), 1);
+    attributes << QInputMethodEvent::Attribute(QInputMethodEvent::Cursor, static_cast<int>(preedit.size()), 1);
     QInputMethodEvent event(preedit, attributes);
     send(target, event);
   }

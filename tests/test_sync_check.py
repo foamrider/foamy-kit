@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """sync.sh / check.sh / design lint, on throwaway plugin copies in /tmp."""
 
+import errno
+import fcntl
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import FIXTURES, KIT_ROOT, copy_kit, foamykit, report  # noqa: E402
@@ -145,6 +150,449 @@ def kit_dir_tests(a, base):
     return ok
 
 
+def unsafe_destination_tests(base):
+    ok = True
+    for rel in (foamykit.LOCK_NAME, foamykit.CHECK_NAME, "tests"):
+        for kind in ("symlink", "non-regular"):
+            plugin = base / ("preflight-" + rel.replace("/", "-") + kind)
+            shutil.copytree(FIXTURES / "demo-plugin", plugin)
+            path = plugin / rel
+            path.parent.mkdir(exist_ok=True)
+            if kind == "symlink":
+                target = plugin / "other"
+                if rel == "tests":
+                    target.mkdir()
+                else:
+                    target.touch()
+                path.symlink_to(target)
+            elif rel == "tests":
+                path.touch()
+            else:
+                path.mkdir()
+            before = snapshot(plugin)
+            for flags in ((), ("--force",)):
+                code, out = sh(SYNC, "--no-validate", *flags, str(plugin))
+                ok &= report(
+                    f"preflight preserves plugin with {kind} at {rel} {flags}",
+                    code != 0
+                    and "Traceback" not in out
+                    and not (plugin / "kit").exists()
+                    and snapshot(plugin) == before,
+                    out.strip()[-200:],
+                )
+    return ok
+
+
+def obsolete_ownership_tests(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "obsolete-ownership")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    original = plugin / "kit/FoamyI18n.qml"
+    original_data = original.read_bytes()
+    backup = original.with_suffix(".bak")
+    original.rename(backup)
+    before = snapshot(plugin)
+    code, out = sh(SYNC, "--no-validate", str(plugin))
+    ok = report("a renamed intact stamped backup survives sync", code != 0 and snapshot(plugin) == before, out)
+    if backup.exists():
+        backup.rename(original)
+    # An old pathname in the lock can also hold a different, correctly stamped body.
+    for label, data in (
+        ("another file's valid stamp and body", (plugin / "kit/qmldir").read_bytes()),
+        ("an edited stamp line", original_data.replace(b"do not edit", b"keep my copy")),
+        ("a removed stamp", foamykit.read_stamp(original_data)[2]),
+    ):
+        case = shutil.copytree(plugin, base / label)
+        (case / original.relative_to(plugin)).write_bytes(data)
+        before = snapshot(case)
+        code, out = sh(SYNC, "--no-validate", "--components", "FoamyStyle", str(case))
+        ok &= report(
+            f"sync preserves {label} at an obsolete locked pathname", code != 0 and snapshot(case) == before, out
+        )
+    return ok
+
+
+def interleaved_sync(plugin, action, names):
+    preflight = foamykit.sync_preflight
+
+    def after_plan(*args, **kwargs):
+        plan = preflight(*args, **kwargs)
+        action()
+        return plan
+
+    with patch.object(foamykit, "sync_preflight", after_plan):
+        try:
+            foamykit.sync_plugin(plugin, names, force=True, validate=False)
+        except foamykit.KitError:
+            return False
+    return True
+
+
+def concurrent_file_tests(base):
+    ok = True
+    for rel, change in (
+        ("kit/qmldir", "edit"),
+        ("kit/FoamyI18n.qml", "replace"),
+        ("kit/FoamyStyle.qml", "create"),
+        (foamykit.LOCK_NAME, "edit"),
+        (foamykit.AGENTS_NAME, "merge"),
+    ):
+        plugin = shutil.copytree(FIXTURES / "demo-plugin", base / ("concurrent-" + change + Path(rel).name))
+        foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+        path = plugin / rel
+        if change == "merge":
+            path.write_bytes(b"original instructions\n")
+        data = path.read_bytes() if change == "replace" else b"concurrent edit\n"
+
+        def edit(path=path, data=data, plugin=plugin):
+            temp = plugin / "editor-save"
+            temp.write_bytes(data)
+            if path.exists():
+                shutil.copystat(path, temp)
+            temp.replace(path)
+
+        success = interleaved_sync(plugin, edit, ["FoamyStyle"])
+        if change == "merge":
+            kept = path.read_bytes() == foamykit.agents_with_review(data)
+        else:
+            kept = path.is_file() and path.read_bytes() == data
+        ok &= report(f"sync preserves {change} at {rel} after preflight", kept and success == (change == "merge"))
+    return ok
+
+
+def overlapping_sync_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "overlap")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    preflight = foamykit.sync_preflight
+    rejected = []
+
+    def while_planning(*args):
+        before = snapshot(plugin)
+        with patch.object(foamykit, "sync_preflight", preflight):
+            try:
+                foamykit.sync_plugin(plugin, ["FoamyNative"], force=True, validate=False)
+            except foamykit.KitError as error:
+                rejected.append("another sync" in str(error) and snapshot(plugin) == before)
+        return preflight(*args)
+
+    with patch.object(foamykit, "sync_preflight", while_planning):
+        try:
+            foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+        except foamykit.KitError as error:
+            return report("overlapping sync leaves the first sync usable", False, str(error))
+    return report("a second forced sync cannot mutate the first sync's tree", rejected == [True])
+
+
+def publication_tests(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "publication")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    lock = plugin / foamykit.LOCK_NAME
+    original = lock.read_bytes()
+    other_link = base / "original-lock"
+    os.link(lock, other_link)
+    foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+    ok = report(
+        "lock publication leaves the previous inode intact",
+        original == other_link.read_bytes() and original != lock.read_bytes(),
+    )
+
+    for rel, names in (("kit/qmldir", ["FoamyI18n"]), ("kit/FoamyStyle.qml", ["FoamyI18n"])):
+        target = plugin / rel
+        publish = foamykit.publish_change
+        saved = b"edit at the publication boundary\n"
+
+        def edit_then_publish(path, *args, target=target, saved=saved, publish=publish):
+            if path.name == target.name:
+                target.write_bytes(saved)
+            return publish(path, *args)
+
+        with patch.object(foamykit, "publish_change", edit_then_publish):
+            try:
+                foamykit.sync_plugin(plugin, names, force=True, validate=False)
+                refused = False
+            except foamykit.KitError:
+                refused = True
+        ok &= report(
+            f"sync restores a concurrent edit during publication at {rel}",
+            refused and target.is_file() and target.read_bytes() == saved,
+        )
+        foamykit.sync_plugin(plugin, ["FoamyStyle"], force=True, validate=False)
+    return ok
+
+
+def rollback_race_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "rollback-race")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    target = plugin / "kit/qmldir"
+    publish = foamykit.publish_change
+    matches = foamykit.matches_snapshot
+    first, latest = b"first save\n", b"second save\n"
+
+    def first_save(path, *args):
+        if path.name == target.name:
+            target.write_bytes(first)
+        return publish(path, *args)
+
+    def second_save(path, expected):
+        result = matches(path, expected)
+        if result and path.name == target.name:
+            temp = plugin / "editor-save"
+            temp.write_bytes(latest)
+            temp.replace(target)
+        return result
+
+    with patch.object(foamykit, "publish_change", first_save), patch.object(foamykit, "matches_snapshot", second_save):
+        try:
+            foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+        except foamykit.KitError as error:
+            copies = [p for p in target.parent.rglob("file") if p.read_bytes() == first]
+            return report(
+                "a second editor save wins during rollback; sync identifies the first save for recovery",
+                target.read_bytes() == latest and len(copies) == 1 and str(copies[0]) in str(error),
+                str(error),
+            )
+    return report("sync reports the conflicting saves", False)
+
+
+def buffered_writer_tests(base):
+    ok = True
+    for rel in (foamykit.AGENTS_NAME, "kit/FoamyI18n.qml", "kit/qmldir"):
+        plugin = shutil.copytree(FIXTURES / "demo-plugin", base / ("writer-" + Path(rel).name))
+        foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+        target = plugin / rel
+        if rel == foamykit.AGENTS_NAME:
+            target.write_bytes(b"local instructions\n")
+        original = target.read_bytes()
+        late = b"unsaved local instructions\n"
+        with target.open("ab") as editor:
+            editor.write(late)
+            code, message = sh(SYNC, "--no-validate", "--components", "FoamyStyle", str(plugin))
+            editor.flush()
+            copies = [p for p in plugin.rglob("*") if p.is_file() and os.path.samefile(p, editor.fileno())]
+            ok &= report(
+                f"sync keeps buffered edits to {rel} reachable after the editor flushes",
+                code != 0
+                and any(p.read_bytes() == original + late and (p == target or str(p) in message) for p in copies),
+                message.strip(),
+            )
+    return ok
+
+
+def rollback_writer_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "rollback-writer")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    target = plugin / "kit/qmldir"
+    publish, matches = foamykit.publish_change, foamykit.matches_snapshot
+    late = b"new buffered text\n"
+    editors = []
+
+    def first_save(path, *args):
+        if path.name == target.name:
+            target.write_bytes(b"first edit\n")
+        return publish(path, *args)
+
+    def open_published(path, expected):
+        result = matches(path, expected)
+        if result and path.name == target.name:
+            editors.append(path.open("ab"))
+            editors[-1].write(late)
+        return result
+
+    with (
+        patch.object(foamykit, "publish_change", first_save),
+        patch.object(foamykit, "matches_snapshot", open_published),
+    ):
+        try:
+            foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+        except foamykit.KitError as error:
+            message = str(error)
+        else:
+            message = ""
+        finally:
+            for editor in editors:
+                editor.close()
+    copies = [p for p in plugin.rglob("*") if p.is_file() and (p == target or str(p) in message)]
+    return report(
+        "rollback keeps both the first edit and a buffered writer on the published inode",
+        bool(editors)
+        and any(p.read_bytes() == b"first edit\n" for p in copies)
+        and any(p.read_bytes().endswith(late) for p in copies),
+        message,
+    )
+
+
+def unavailable_lease_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "unavailable-lease")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    target = plugin / "kit/qmldir"
+    original = target.read_bytes()
+    moved = plugin / "moved-kit"
+    publish, control = foamykit.publish_change, fcntl.fcntl
+
+    def move_parent(path, *args):
+        if path.name == target.name:
+            target.parent.rename(moved)
+            target.parent.mkdir()
+            target.write_text("new directory")
+        return publish(path, *args)
+
+    def unsupported(fd, command, *args):
+        if command == fcntl.F_SETLEASE:
+            raise OSError(errno.EOPNOTSUPP, "leases unavailable")
+        return control(fd, command, *args)
+
+    with patch.object(foamykit, "publish_change", move_parent), patch.object(fcntl, "fcntl", unsupported):
+        try:
+            foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+        except foamykit.KitError as error:
+            copies = [p for p in moved.rglob("*") if p.is_file() and p.read_bytes() == original]
+            return report(
+                "an unsupported lease preserves the original and reports its path after a directory rename",
+                target.read_text() == "new directory" and any(str(p) in str(error) for p in copies),
+                str(error),
+            )
+    return report("an unsupported lease stops publication", False)
+
+
+def lease_break_test(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "lease-break")
+    foamykit.sync_plugin(plugin, ["FoamyI18n"], validate=False)
+    target = plugin / "kit/qmldir"
+    alias = base / "linked-qmldir"
+    os.link(target, alias)
+    matches = foamykit.matches_snapshot
+
+    script = """import sys
+if sys.stdin.buffer.read(1):
+    with open(sys.argv[1], "ab") as stream:
+        stream.write(b"late edit")
+    print("saved", flush=True)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-I", "-c", script, str(alias)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as editor:
+
+        def open_alias(path, expected):
+            verified = matches(path, expected)
+            if verified and path.name == "file" and path.samefile(alias):
+                editor.stdin.write(b"x")
+                editor.stdin.flush()
+                if not select.select([editor.stdout], [], [], 5)[0]:
+                    raise TimeoutError("editor did not finish the hard-link save")
+            return verified
+
+        with patch.object(foamykit, "matches_snapshot", open_alias):
+            try:
+                foamykit.sync_plugin(plugin, ["FoamyStyle"], validate=False)
+                refused = False
+            except foamykit.KitError:
+                refused = True
+            finally:
+                try:
+                    output, _ = editor.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    editor.kill()
+                    editor.wait()
+                    raise
+    return report(
+        "a hard-link opener breaks the lease and completes its save on the restored inode",
+        refused
+        and output.strip() == b"saved"
+        and target.samefile(alias)
+        and target.read_bytes().endswith(b"late edit"),
+    )
+
+
+def preflight_memory_tests(base):
+    plugin = base / "bounded-preflight"
+    kit = plugin / "kit"
+    kit.mkdir(parents=True)
+    rel = "kit/large.qml"
+    planned = {rel: b"a" * (8 << 20)}
+    (plugin / rel).write_bytes(planned[rel])
+
+    # Measure allocations made by preflight, excluding its caller's existing plan.
+    def peak(force, lock=None):
+        tracemalloc.start()
+        try:
+            foamykit.sync_preflight(plugin, lock, planned, force, {})
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    size = peak(False)
+    ok = report("preflight compares a large matching destination in bounded memory", size < 4 << 20, str(size))
+    # The old component has a long pragma line followed by a genuine stamp.
+    # Its last body byte still participates in the previous lock's ownership proof.
+    obsolete = "kit/old.qml"
+    body = b"pragma " + b"x" * (128 << 10) + b"\r\n" + planned[rel] + b"\n"
+    (plugin / obsolete).write_bytes(foamykit.stamped(obsolete, body, "old"))
+    lock = {"version": "old", "files": {obsolete: foamykit.sha256(body)}}
+    size = peak(False, lock)
+    ok &= report("preflight validates a large obsolete stamped file in bounded memory", size < 4 << 20, str(size))
+    with (plugin / obsolete).open("ab") as stream:
+        stream.write(b"local edit\n")
+    try:
+        peak(False, lock)
+    except foamykit.KitError as error:
+        ok &= report("a late edit invalidates the large obsolete copy", obsolete in str(error), str(error))
+    else:
+        ok &= report("a late edit invalidates the large obsolete copy", False)
+    (plugin / obsolete).unlink()
+    for number in range(8):
+        with (kit / f"backup-{number}").open("wb") as stream:
+            stream.truncate(2 << 20)
+    opened = os.open
+
+    def forbid_backup(path, *args, **kwargs):
+        if Path(path).name.startswith("backup-"):
+            raise AssertionError("read an unknown backup before refusing it")
+        return opened(path, *args, **kwargs)
+
+    with patch.object(os, "open", forbid_backup):
+        try:
+            peak(False)
+        except (foamykit.KitError, AssertionError) as error:
+            ok &= report(
+                "preflight refuses unknown backups before opening them",
+                isinstance(error, foamykit.KitError),
+                str(error),
+            )
+        else:
+            ok &= report("preflight refuses unknown backups", False)
+    size = peak(True)
+    return report("forced preflight retains bounded data across large backups", size < 4 << 20, str(size)) and ok
+
+
+def projected_pin_tests(base):
+    plugin = shutil.copytree(FIXTURES / "demo-plugin", base / "projected-pin")
+    components = foamykit.load_components()
+    # Component rootFiles can inject a build input inside the plugin's own crate.
+    components["FoamyNative"]["rootFiles"]["search/src/generated.rs"] = "rust/foamy-helper/src/fs.rs"
+    with patch.object(foamykit, "load_components", return_value=components):
+        foamykit.sync_plugin(plugin, ["FoamyNative"], validate=False)
+        pin = plugin / "search/native.pin"
+        vendored = plugin / "kit/rust/foamy-helper/src/fs.rs"
+        generated = plugin / "search/src/generated.rs"
+        complete = foamykit.native.native_source_hash(plugin, "search")
+        ok = True
+        for fresh in (True, False):
+            vendored.unlink()
+            generated.unlink()
+            # Both pins disagree with the kit version. Only the first was built
+            # with the two inputs that sync is about to restore.
+            digest = complete if fresh else foamykit.native.native_source_hash(plugin, "search")
+            pin.write_text(f"source {digest}\nkit previous\n")
+            before = snapshot(plugin)
+            preview = foamykit.sync_plugin(plugin, None, dry_run=True, validate=False)
+            untouched = snapshot(plugin) == before
+            actual = foamykit.sync_plugin(plugin, None, validate=False)
+            ok &= report(
+                f"preview and apply agree on a {'fresh' if fresh else 'stale'} post-sync pin",
+                untouched and preview == actual and ("search/native.pin" in actual) == fresh,
+            )
+    return ok
+
+
 def root_files_tests(base):
     """The generated kit-check accepts every root file a component syncs: a
     plugin with FoamyNative locks rust-toolchain.toml and verify-native.yml."""
@@ -234,29 +682,29 @@ def lock_source_tests(base):
     git(kit, "checkout", "-q", "--", "kit/FoamyStyle.qml")
     # check.sh reads the plugin list from the kit commit the lock names, so an
     # uncommitted list edit must not pass as the clean commit.
-    with open(kit / "AGENTS.md", "a") as agents:
-        agents.write("\nAn uncommitted plugin list edit.\n")
+    with open(kit / "README.md", "a") as readme:
+        readme.write("\nAn uncommitted plugin list edit.\n")
     sh(str(kit / "sync.sh"), str(plugin))
     ok &= report(
-        "a sync from an uncommitted AGENTS.md edit marks the source +dirty",
+        "a sync from an uncommitted README.md edit marks the source +dirty",
         lock_source(plugin) == second + "+dirty",
         str(lock_source(plugin)),
     )
-    git(kit, "checkout", "-q", "--", "AGENTS.md")
+    git(kit, "checkout", "-q", "--", "README.md")
     sh(str(kit / "sync.sh"), str(plugin))
     ok &= workflow_kit_tests(base, kit, plugin, second)
     return ok
 
 
 def plugin_map_tests(base):
-    """check.sh fails for a published plugin that foamy-kit's AGENTS.md does
+    """check.sh fails for a published plugin that foamy-kit's README.md does
     not list, and the list itself must stay well formed."""
     ok = True
     try:
         listed = foamykit.mapped_plugins()
-        ok &= report("foamy-kit's AGENTS.md has a well-formed plugin list", bool(listed), str(len(listed)))
+        ok &= report("foamy-kit's README.md has a well-formed plugin list", bool(listed), str(len(listed)))
     except foamykit.KitError as error:
-        return report("foamy-kit's AGENTS.md has a well-formed plugin list", False, str(error))
+        return report("foamy-kit's README.md has a well-formed plugin list", False, str(error))
     entry = "- foamy-x (a widget): ~/GitHub/Personal/foamy-x. Clone from https://github.com/foamrider/foamy-x.git if missing."
     cases = [
         ("a valid list", f"# A\n\n## Plugins\n\nIntro.\n\n{entry}\n\n## Other\n\n- foamy-y (not a map line)\n", True),
@@ -276,7 +724,7 @@ def plugin_map_tests(base):
         ("a duplicate line", f"## Plugins\n\n{entry}\n{entry}\n", False),
     ]
     for label, text, valid in cases:
-        path = base / "map-AGENTS.md"
+        path = base / "map-README.md"
         path.write_text(text)
         try:
             names, error = foamykit.mapped_plugins(path), ""
@@ -284,7 +732,7 @@ def plugin_map_tests(base):
             names, error = None, str(raised)
         ok &= report(
             f"plugin list: {label} is {'accepted' if valid else 'rejected'}",
-            names == {"foamy-x"} if valid else names is None and "AGENTS.md" in error,
+            names == {"foamy-x"} if valid else names is None and "README.md" in error,
             error,
         )
 
@@ -315,11 +763,18 @@ def plugin_map_tests(base):
     code, out = sh(CHECK, "--lint-only", str(plugin))
     ok &= report("check.sh --lint-only does not check the plugin list", code == 0, out.strip())
     kit = copy_kit(base / "map-kit")
-    (kit / "AGENTS.md").write_text("# foamy-kit\n\nNo plugin list.\n")
+    (kit / "README.md").write_text("# foamy-kit\n\nNo plugin list.\n")
     code, out = sh(str(kit / "check.sh"), "--no-lint", str(plugin))
     ok &= report(
         "check.sh fails when foamy-kit's plugin list is unusable",
-        code != 0 and "foamy-kit: AGENTS.md: expected one '## Plugins' section" in out,
+        code != 0 and "foamy-kit: README.md: expected one '## Plugins' section" in out,
+        out.strip(),
+    )
+    (kit / "README.md").unlink()
+    code, out = sh(str(kit / "check.sh"), "--no-lint", str(plugin))
+    ok &= report(
+        "a missing plugin list has a diagnostic",
+        code != 0 and "foamy-kit: README.md: cannot read the plugin list" in out and "Traceback" not in out,
         out.strip(),
     )
     return ok
@@ -944,6 +1399,18 @@ def main():
         (out + out_l).strip()[-300:],
     )
     lock_path.write_text(clean_lock)
+    ok &= unsafe_destination_tests(base)
+    ok &= obsolete_ownership_tests(base)
+    ok &= concurrent_file_tests(base)
+    ok &= overlapping_sync_test(base)
+    ok &= publication_tests(base)
+    ok &= rollback_race_test(base)
+    ok &= buffered_writer_tests(base)
+    ok &= rollback_writer_test(base)
+    ok &= unavailable_lease_test(base)
+    ok &= lease_break_test(base)
+    ok &= preflight_memory_tests(base)
+    ok &= projected_pin_tests(base)
     ok &= root_files_tests(base)
     tests_dir = a / "tests"
     moved = base / "tests-elsewhere"
@@ -952,7 +1419,7 @@ def main():
     code, out = sh(SYNC, str(a), "--force")
     ok &= report(
         "sync refuses a symlinked parent directory (tests/ -> elsewhere)",
-        code != 0 and "outside the plugin" in out,
+        code != 0 and "tests" in out and "not a plain directory" in out,
         out.strip()[-200:],
     )
     tests_dir.unlink()
@@ -981,7 +1448,7 @@ def main():
     # 7. The lock's source line and checks.yml's kit checkout.
     ok &= lock_source_tests(base)
 
-    # 8. The plugin list in foamy-kit's AGENTS.md (the home repository's map).
+    # 8. The plugin list in foamy-kit's README.md (the home repository's map).
     ok &= plugin_map_tests(base)
 
     # 8b. The kit texts each plugin catalog holds (kit/i18n-texts.json).

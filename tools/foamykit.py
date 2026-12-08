@@ -7,15 +7,22 @@ Standard library only.
 """
 
 import argparse
+import codecs
+import ctypes
+import errno
+import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 KIT_ROOT = Path(__file__).resolve().parents[1]
@@ -112,7 +119,8 @@ def kit_revision():
                 "VERSION",
                 "tools",
                 REVIEW_NAME,
-                AGENTS_NAME,  # the plugin list check.sh reads at this commit
+                AGENTS_NAME,
+                "README.md",  # the plugin list check.sh reads at this commit
                 *TOOLING_FILES.values(),
             ],
             capture_output=True,
@@ -145,12 +153,16 @@ def stamp_index(name, lines):
     return 0
 
 
+def stamp_line(name, version, digest):
+    return f"{comment_prefix(name)} foamy-kit {version} {digest} {STAMP_TAIL}\n"
+
+
 def stamped(name, body, version):
     if not body.endswith(b"\n"):
         raise KitError(f"{name}: kit sources must end with a newline")
     text = body.decode("utf-8")
     lines = text.splitlines(keepends=True)
-    stamp = f"{comment_prefix(name)} foamy-kit {version} {sha256(body)} {STAMP_TAIL}\n"
+    stamp = stamp_line(name, version, sha256(body))
     index = stamp_index(name, lines)
     return "".join(lines[:index] + [stamp] + lines[index:]).encode("utf-8")
 
@@ -258,12 +270,19 @@ def lock_path_ok(rel, components=None):
 
 
 def read_lock(plugin):
-    lock = plugin / LOCK_NAME
-    if not lock.is_file():
+    return parse_lock(sync_snapshot(plugin, LOCK_NAME, contents=True))
+
+
+def parse_lock(lock):
+    if lock is None:
         return None
     info = {"version": None, "components": [], "files": {}}
     components = load_components()
-    for line in lock.read_text().splitlines():
+    try:
+        lines = lock.data.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        raise KitError(f"{LOCK_NAME} is not UTF-8 text") from None
+    for line in lines:
         parts = line.split()
         if len(parts) == 2 and parts[0] == "version":
             info["version"] = parts[1]
@@ -278,15 +297,6 @@ def read_lock(plugin):
                 )
             info["files"][parts[1]] = parts[0]
     return info
-
-
-def inside(plugin, rel):
-    """True when plugin/rel, with its parent directories' symlinks resolved, stays in plugin."""
-    try:
-        (plugin / rel).parent.resolve().relative_to(plugin.resolve())
-    except ValueError:
-        return False
-    return True
 
 
 # ----------------------------------------------------------------------- sync
@@ -377,26 +387,427 @@ def agents_problems(plugin):
     return [] if current else [f"{AGENTS_NAME} lacks the current foamy-kit review block (run sync.sh)"]
 
 
-def replace_file(path, data):
-    """Atomically replace `path`, keeping its permission bits (0644 if new)."""
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+@dataclass(frozen=True, eq=False)
+class SyncFile:
+    stat: os.stat_result
+    digest: str
+    data: bytes | None = None
+    stamp: tuple[str, str, str, bool] | None = None
+
+    @property
+    def mode(self):
+        return stat.S_IMODE(self.stat.st_mode)
+
+    def __eq__(self, other):
+        # Renaming changes ctime; reading can change atime. Neither is an edit.
+        return (
+            isinstance(other, SyncFile)
+            and os.path.samestat(self.stat, other.stat)
+            and self.mode == other.mode
+            and self.stat.st_mtime_ns == other.stat.st_mtime_ns
+            and self.stat.st_size == other.stat.st_size
+            and self.digest == other.digest
+        )
+
+
+SYNC_CHUNK = 64 << 10
+
+
+# The UTF-8 encodings of the separators recognized by stamped()'s str.splitlines().
+SYNC_LINE_END = re.compile(rb"\r\n?|[\n\v\f\x1c-\x1e]|\xc2\x85|\xe2\x80[\xa8\xa9]")
+
+
+def sync_chunks(stream, count):
+    while count:
+        chunk = stream.read(min(count, SYNC_CHUNK))
+        if not chunk:
+            raise KitError("file shrank during sync")
+        count -= len(chunk)
+        yield chunk
+
+
+def next_line_end(stream, start, size):
+    position = start
+    while position < size:
+        stream.seek(position)
+        chunk = stream.read(min(size - position, SYNC_CHUNK))
+        if not chunk:
+            raise KitError("file shrank during sync")
+        match = SYNC_LINE_END.search(chunk)
+        at_end = position + len(chunk) == size
+        if match and (at_end or match.start() < len(chunk) - 2):
+            return position + match.end()
+        if at_end:
+            return size
+        # A three-byte separator or CRLF can straddle this chunk's end.
+        position += max(1, len(chunk) - 2)
+    return size
+
+
+def sync_body_digest(stream, start, end, size):
+    body = hashlib.sha256()
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    for position, count in ((0, start), (end, size - end)):
+        stream.seek(position)
+        for chunk in sync_chunks(stream, count):
+            decoder.decode(chunk)
+            body.update(chunk)
+    decoder.decode(b"", final=True)
+    return body.hexdigest()
+
+
+def stream_stamp(stream, size, rel):
+    """Check the first two lines and hash the raw UTF-8 body without the stamp."""
+    start = 0
+    for index in range(2):
+        end = next_line_end(stream, start, size)
+        stream.seek(start)
+        line = stream.read(min(end - start, SYNC_CHUNK))
+        match = STAMP_RE.match(line.decode("utf-8", errors="replace"))
+        if match:
+            version, claimed = match.group(2, 3)
+            try:
+                body = sync_body_digest(stream, start, end, size)
+            except UnicodeDecodeError:
+                raise KitError(f"{rel} was edited locally (invalid UTF-8); preserve it or use --force") from None
+            stream.seek(0 if index else end)
+            first = stream.read(8).decode("utf-8", errors="replace")
+            body_end = size if end < size else start
+            stream.seek(max(0, body_end - 1))
+            canonical = (
+                index == stamp_index(rel, [first])
+                and line == stamp_line(rel, version, claimed).encode()
+                and body_end > 0
+                and stream.read(1) == b"\n"
+            )
+            return version, claimed, body, canonical
+        start = end
+    return None
+
+
+def read_sync_file(path, label, *, contents=False, stamp_unless=None):
+    """Fingerprint a regular file, reading at most its initially observed length."""
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.chmod(tmp, mode)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        raise KitError(f"{label} is a symlink or not a regular file")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        current = os.fstat(fd)
+        if not os.path.samestat(info, current) or not stat.S_ISREG(current.st_mode):
+            raise KitError(f"{label} changed during sync")
+        data = None
+        if contents:
+            data = stream.read(current.st_size)
+            digest = sha256(data)
+        else:
+            whole = hashlib.sha256()
+            for chunk in sync_chunks(stream, current.st_size):
+                whole.update(chunk)
+            digest = whole.hexdigest()
+        stamp = None
+        if stamp_unless is not None and digest != stamp_unless:
+            stamp = stream_stamp(stream, current.st_size, label)
+        if os.fstat(fd).st_ctime_ns != current.st_ctime_ns:
+            raise KitError(f"{label} changed during sync")
+        return SyncFile(current, digest, data, stamp)
+
+
+@contextmanager
+def sync_path(plugin, rel, *, create=False):
+    """Keep all operations anchored to the plain directory we actually opened."""
+    name = Path(rel)
+    fd = native.open_contained_dir(plugin, name.parent, create=create)
+    try:
+        yield Path(f"/proc/self/fd/{fd}") / name.name
+    finally:
+        os.close(fd)
+
+
+def sync_snapshot(plugin, rel, *, contents=False, stamp_unless=None):
+    try:
+        with sync_path(plugin, rel) as path:
+            return read_sync_file(path, rel, contents=contents, stamp_unless=stamp_unless)
+    except FileNotFoundError:
+        return None
+
+
+RENAME_NOREPLACE = 1
+RENAME_EXCHANGE = 2
+AT_FDCWD = -100
+
+
+def atomic_rename(left, right, flags):
+    # Linux renameat2 swaps both names atomically, retaining the exact file
+    # displaced by publication. os.replace would lose a racing editor save.
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename = libc.renameat2
+    except AttributeError:
+        raise OSError(errno.ENOSYS, "atomic sync requires Linux renameat2") from None
+    if rename(AT_FDCWD, os.fsencode(left), AT_FDCWD, os.fsencode(right), flags) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(right))
+
+
+def matches_snapshot(path, expected):
+    try:
+        return read_sync_file(path, path.name) == expected
+    except (OSError, KitError):
+        return False
+
+
+def discard_displaced(path, expected):
+    """Verify and unlink under a Linux read lease, or keep the displaced entry."""
+    try:
+        # SIGIO on a lease break must only abort this disposal. Give the lease
+        # its own process and open description, including when sync is imported.
+        child = os.fork()
+        if child == 0:
+            try:
+                for sig in (signal.SIGIO, signal.SIGALRM):
+                    signal.signal(sig, signal.SIG_DFL)
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGIO, signal.SIGALRM})
+                signal.alarm(60)
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                if os.path.samestat(os.fstat(fd), expected.stat):
+                    # This fails for an existing writer, including one with a
+                    # hard link or a buffered handle inherited from the caller.
+                    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+                    if matches_snapshot(path, expected) and os.path.samestat(os.fstat(fd), path.lstat()):
+                        path.unlink()
+                        os._exit(0)
+            finally:
+                os._exit(1)
+        try:
+            os.waitpid(child, 0)
+        except ChildProcessError:
+            # SIGCHLD may be ignored or the caller may reap its children.
+            pass
+        # A break can arrive just after unlink. Once the child has exited,
+        # the private entry itself records whether disposal finished.
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def recovery_message(path, slot):
+    # The public parent or private directory may have been renamed. Report
+    # the pinned directory's current name and every retained entry in it.
+    directory = Path(os.readlink(slot.parent))
+    entries = [str(directory / name) for name in ("file", "latest") if os.path.lexists(slot.with_name(name))]
+    return f"{path.name} changed or could not be safely released during sync; recover preserved files at " + ", ".join(
+        entries
+    )
+
+
+def restore_conflict(path, saved, published):
+    """Restore the displaced entry without discarding a third writer's save."""
+    try:
+        if published is not None:
+            if not matches_snapshot(path, published):
+                raise KitError(recovery_message(path, saved))
+            # Claim the name before undoing publication. If an editor won this
+            # race, its newer inode takes precedence over the first conflict.
+            claimed = saved.with_name("latest")
+            atomic_rename(path, claimed, RENAME_NOREPLACE)
+            if not discard_displaced(claimed, published):
+                atomic_rename(claimed, path, RENAME_NOREPLACE)
+                raise KitError(recovery_message(path, saved))
+        atomic_rename(saved, path, RENAME_NOREPLACE)
+    except OSError as error:
+        raise KitError(f"{recovery_message(path, saved)}: {error}") from error
+    restored = Path(os.readlink(path.parent)) / path.name
+    raise KitError(
+        f"{path.name} changed or could not be safely released; preserved the original at {restored}, re-run sync"
+    )
+
+
+def publish_change(path, slot, expected, published):
+    try:
+        if published is None:
+            atomic_rename(path, slot, RENAME_NOREPLACE)
+        elif expected is None:
+            atomic_rename(slot, path, RENAME_NOREPLACE)
+            return
+        else:
+            atomic_rename(slot, path, RENAME_EXCHANGE)
+    except OSError:
+        # The publication syscall failed. Only the unpublished output is ours.
+        if published is not None and not discard_displaced(slot, published):
+            raise KitError(recovery_message(path, slot)) from None
         raise
+    if not discard_displaced(slot, expected):
+        restore_conflict(path, slot, published)
+
+
+def apply_change(plugin, rel, expected, data, mode=0o644):
+    """Publish complete files atomically. Verify the displaced inode before disposal."""
+    with sync_path(plugin, rel, create=data is not None and expected is None) as path:
+        if read_sync_file(path, rel) != expected:
+            raise KitError(f"{rel} changed during sync; re-run sync")
+        directory = Path(tempfile.mkdtemp(prefix=".foamy-sync-", dir=path.parent))
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        slot = Path(f"/proc/self/fd/{fd}/file")
+        published = None
+        try:
+            if data is not None:
+                with slot.open("xb") as stream:
+                    stream.write(data)
+                    stream.flush()
+                    os.fchmod(stream.fileno(), mode)
+                    published = SyncFile(os.fstat(stream.fileno()), sha256(data))
+            publish_change(path, slot, expected, published)
+        except OSError as error:
+            if os.path.lexists(slot):
+                raise KitError(f"{recovery_message(path, slot)}: {error}") from error
+            raise KitError(f"{rel}: sync failed: {error}") from error
+        finally:
+            try:
+                if os.path.samestat(os.fstat(fd), directory.lstat()):
+                    directory.rmdir()
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTEMPTY):
+                    raise
+            finally:
+                os.close(fd)
+
+
+def check_owned(rel, original, planned, lock, whole_files):
+    owned = lock["files"] if lock else {}
+    if planned is None:
+        # A valid stamp can be copied to another name. Obsolete paths need
+        # the previous lock, the generated stamp and its actual body digest.
+        stamp = original.stamp
+        if stamp:
+            version, claimed, digest, canonical = stamp
+            if canonical and version == lock["version"] and owned.get(rel) == claimed == digest:
+                return
+        elif rel in whole_files and original.digest == owned.get(rel):
+            return
+        raise KitError(f"{rel} is not a foamy-kit file matching its previous lock entry; preserve it or use --force")
+    if original.digest == planned:
+        return
+    if original.stamp:
+        _, claimed, digest, _ = original.stamp
+        if claimed != digest:
+            raise KitError(f"{rel} was edited locally; move the change into foamy-kit or use --force")
+    elif original.digest != owned.get(rel):
+        raise KitError(f"{rel} is not a foamy-kit file (or a copied file was edited); preserve it or use --force")
+
+
+def sync_preflight(plugin, lock, files, force, components):
+    owned = lock["files"] if lock else {}
+    destinations = set(files) | set(owned)
+    kit = plugin / "kit"
+    if kit.is_symlink():
+        raise KitError("kit/ is a symlink")
+    for path in kit.rglob("*"):
+        rel = path.relative_to(plugin).as_posix()
+        if path.is_symlink():
+            raise KitError(f"{rel} is a symlink")
+        if not path.is_dir() and rel not in destinations:
+            if not force:
+                raise KitError(
+                    f"{rel} is not a foamy-kit file matching its previous lock entry; preserve it or use --force"
+                )
+            destinations.add(rel)
+    whole_files = {REVIEW_NAME, f"kit/{I18N_TEXTS}"} | {
+        f"kit/{notice}" for spec in components.values() for notice in spec.get("notices", ())
+    }
+    originals, removals = {}, []
+    for rel in sorted(destinations):
+        planned = sha256(files[rel]) if rel in files else None
+        original = sync_snapshot(plugin, rel, stamp_unless=None if force else planned or "")
+        originals[rel] = SyncFile(original.stat, original.digest) if original else None
+        if original is not None:
+            if not force:
+                check_owned(rel, original, planned, lock, whole_files)
+            if planned is None:
+                removals.append(rel)
+    agents = sync_snapshot(plugin, AGENTS_NAME, contents=True)
+    agents_with_review(agents.data if agents else None)
+    return originals, removals
+
+
+def prune_removed_dirs(plugin, removals):
+    parents = {parent for rel in removals for parent in Path(rel).parents if parent != Path(".")}
+    for parent in sorted(parents, key=lambda p: len(p.parts), reverse=True):
+        try:
+            with sync_path(plugin, parent) as path:
+                path.rmdir()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY:
+                raise
+
+
+def sync_native_pins(plugin, version, files, removals, dry_run, changed):
+    for pin_path in native.native_pins(plugin):
+        rel = pin_path.relative_to(plugin).as_posix()
+        crate = pin_path.parent.name
+        pin = sync_snapshot(plugin, rel, contents=True)
+        if pin is None:
+            raise KitError(f"{rel} changed during sync")
+        data = native.refresh_pin_kit(pin_path, version, data=pin.data)
+        if data is None:
+            continue
+        digest = native.native_source_hash(plugin, crate, files if dry_run else None, removals if dry_run else ())
+        if digest == native.parse_pin(pin.data).get("source"):
+            changed.append(rel)
+            if not dry_run:
+                apply_change(plugin, rel, pin, data, pin.mode)
+
+
+def sync_files(plugin, files, originals, removals, dry_run):
+    changed = []
+    for rel, data in sorted(files.items()):
+        old = originals[rel]
+        if old is not None and old.digest == sha256(data):
+            if not dry_run and sync_snapshot(plugin, rel) != old:
+                raise KitError(f"{rel} changed during sync; re-run sync")
+            continue
+        changed.append(rel)
+        if not dry_run:
+            apply_change(plugin, rel, old, data, 0o755 if rel.endswith(".sh") else 0o644)
+    for rel in removals:
+        changed.append(f"-{rel}")
+        if not dry_run:
+            apply_change(plugin, rel, originals[rel], None)
+    if not dry_run:
+        prune_removed_dirs(plugin, removals)
+    return changed
 
 
 def sync_plugin(plugin, names, force=False, dry_run=False, validate=True, out=print, add=None):
-    plugin = Path(plugin).resolve()
+    plugin = Path(plugin).absolute()
+    if plugin.is_symlink():
+        raise KitError(f"{plugin} is a symlink")
     if not (plugin / "manifest.json").is_file():
         raise KitError(f"{plugin}: not a plugin (no manifest.json)")
+    # A second sync must not plan from a partial tree or touch a displaced
+    # file that the first sync is still verifying. The directory needs no lockfile.
+    directory = os.open(plugin, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise KitError(f"{plugin}: another sync is running") from None
+        return sync_locked(plugin, names, force, dry_run, validate, out, add)
+    finally:
+        os.close(directory)
+
+
+def sync_locked(plugin, names, force, dry_run, validate, out, add):
     components = load_components()
-    lock = read_lock(plugin)
+    old_lock = sync_snapshot(plugin, LOCK_NAME, contents=True)
+    lock = parse_lock(old_lock)
     if names is None:
         names = lock["components"] if lock and lock["components"] else default_components(components)
     if add:
@@ -405,136 +816,28 @@ def sync_plugin(plugin, names, force=False, dry_run=False, validate=True, out=pr
     version = kit_version()
     files = planned_files(selected, components, version)
 
-    # Preflight: refuse before writing anything.
-    problems = []
-    owned = set(lock["files"]) if lock else set()
-    kit_dir = plugin / "kit"
-    if kit_dir.is_symlink():
-        problems.append("kit/ is a symlink")
-    existing = []
-    if kit_dir.is_dir():
-        for path in sorted(kit_dir.rglob("*")):
-            if path.is_symlink():
-                problems.append(f"{path.relative_to(plugin)} is a symlink (the validator rejects symlinks)")
-            elif path.is_file():
-                existing.append(str(path.relative_to(plugin)))
-    check_path = plugin / CHECK_NAME
-    if check_path.exists() or check_path.is_symlink():
-        existing.append(CHECK_NAME)
-    # Every path sync may write or delete must stay inside the plugin, even
-    # through a symlinked parent directory (tests/ -> elsewhere).
-    for rel in sorted(owned | set(files)):
-        if not inside(plugin, rel):
-            problems.append(f"{rel} resolves outside the plugin (a parent directory is a symlink)")
-    # Root files (including the shared review guide), owned now or planned.
-    for rel in sorted(rel for rel in owned | set(files) if not rel.startswith("kit/") and rel != CHECK_NAME):
-        path = plugin / rel
-        if path.is_symlink():
-            problems.append(f"{rel} is a symlink (the validator rejects symlinks)")
-        elif path.exists():
-            existing.append(rel)
-    removals = []
-    for rel in existing:
-        path = plugin / rel
-        if path.is_symlink():
-            continue
-        data = path.read_bytes()
-        info = read_stamp(data)
-        if info is None:
-            if rel in owned and sha256(data) == lock["files"][rel]:
-                pass  # an unmodified notice or shared document
-            elif rel in files and data == files[rel]:
-                pass
-            elif not force:
-                problems.append(
-                    f"{rel} is not a foamy-kit file (or a copied file was edited); preserve it elsewhere before syncing or use --force"
-                )
-                continue
-        else:
-            if sha256(info[2]) != info[1] and not force:
-                problems.append(
-                    f"{rel} was edited locally; move the change into foamy-kit, then re-run (or --force to discard it)"
-                )
-                continue
-        if rel not in files:
-            removals.append(rel)
-    agents_path = plugin / AGENTS_NAME
-    agents_old = agents_new = None
-    if agents_path.is_symlink() or (agents_path.exists() and not agents_path.is_file()):
-        problems.append(f"{AGENTS_NAME} is a symlink or not a regular file")
-    else:
-        try:
-            agents_old = agents_path.read_bytes() if agents_path.exists() else None
-            agents_new = agents_with_review(agents_old)
-        except KitError as error:
-            problems.append(str(error))
-    if problems:
-        raise KitError(f"{plugin.name}: refusing to sync:\n  " + "\n  ".join(problems))
+    originals, removals = sync_preflight(plugin, lock, files, force, components)
+    if sync_snapshot(plugin, LOCK_NAME) != old_lock:
+        raise KitError(f"{LOCK_NAME} changed during sync; re-run sync")
+    changed = sync_files(plugin, files, originals, removals, dry_run)
 
-    changed = []
-    for rel, data in sorted(files.items()):
-        path = plugin / rel
-        if path.is_file() and not path.is_symlink() and path.read_bytes() == data:
-            continue
-        changed.append(rel)
-        if not dry_run:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if path.is_symlink():
-                path.unlink()
-            path.write_bytes(data)
-            if rel.endswith(".sh"):
-                path.chmod(0o755)
-            else:
-                path.chmod(0o644)
-    for rel in removals:
-        changed.append(f"-{rel}")
-        if not dry_run:
-            (plugin / rel).unlink()
-            # A removed root file's own directories (.github/workflows), once empty.
-            parent = (plugin / rel).parent
-            while (
-                not rel.startswith("kit/")
-                and parent != plugin
-                and not parent.is_symlink()
-                and not any(parent.iterdir())
-            ):
-                parent.rmdir()
-                parent = parent.parent
-    if not dry_run and kit_dir.is_dir():
-        # Directories of removed subdirectory components (kit/rust/…).
-        for path in sorted(kit_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True):
-            if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
-                path.rmdir()
-    if agents_new != agents_old:
+    # Rebase the managed block on the current user text after copying kit files.
+    agents = sync_snapshot(plugin, AGENTS_NAME, contents=True)
+    current = agents.data if agents else None
+    updated = agents_with_review(current)
+    if current != updated:
         changed.append(AGENTS_NAME)
         if not dry_run:
-            replace_file(agents_path, agents_new)
+            apply_change(plugin, AGENTS_NAME, agents, updated, agents.mode if agents else 0o644)
     new_lock = lock_bytes(version, selected, files)
-    lock_path = plugin / LOCK_NAME
-    old_lock = lock_path.read_bytes() if lock_path.is_file() else b""
-    # The source line too, when every file is current: checks.yml checks the
-    # kit out at that commit, so an older one would run older helpers.
-    if old_lock != new_lock:
+    if sync_snapshot(plugin, LOCK_NAME) != old_lock:
+        raise KitError(f"{LOCK_NAME} changed during sync; re-run sync")
+    if old_lock is None or old_lock.data != new_lock:
         changed.append(LOCK_NAME)
         if not dry_run:
-            lock_path.write_bytes(new_lock)
-    # A native.pin's `kit` line names the kit its binaries match. After the
-    # files above, a pin whose source hash still matches is fresh at this
-    # version: refresh only that line (never the source hash or checksums).
-    # A stale pin keeps the version that built it until the rebuild.
+            apply_change(plugin, LOCK_NAME, old_lock, new_lock, old_lock.mode if old_lock else 0o644)
     if "FoamyNative" in selected:
-        for pin_path in native.native_pins(plugin):
-            crate = pin_path.parent.name
-            if not inside(plugin, f"{crate}/{native.PIN_NAME}"):
-                continue
-            pin = native.read_pin(pin_path)
-            if not dry_run and native.native_source_hash(plugin, crate) != pin.get("source"):
-                continue
-            data = native.refresh_pin_kit(pin_path, version)
-            if data is not None:
-                changed.append(f"{crate}/{native.PIN_NAME}")
-                if not dry_run:
-                    replace_file(pin_path, data)
+        sync_native_pins(plugin, version, files, removals, dry_run, changed)
 
     verb = "would update" if dry_run else "updated"
     if changed:
@@ -602,7 +905,7 @@ def verify_plugin(plugin, native=True):
 # ----------------------------------------------------------------- plugin map
 
 # foamy-kit is the home repository for agent work across the plugins: its
-# AGENTS.md lists every published plugin under PLUGINS_HEADING, one line each.
+# README.md lists every published plugin under PLUGINS_HEADING, one line each.
 # check.sh fails for a published plugin (origin on github.com/foamrider) that
 # the list leaves out, so the list can't silently fall behind.
 PLUGINS_HEADING = "## Plugins"
@@ -615,15 +918,18 @@ FOAMY_ORIGIN_RE = re.compile(
 )
 
 
-def mapped_plugins(agents=None):
-    """Repository names listed under PLUGINS_HEADING in foamy-kit's AGENTS.md.
+def mapped_plugins(readme=None):
+    """Repository names listed under PLUGINS_HEADING in foamy-kit's README.md.
 
     Every "- " line in the section must be a full entry; a missing section,
     an empty list, a malformed line or a duplicate raises KitError."""
-    agents = agents or KIT_ROOT / AGENTS_NAME
-    lines = agents.read_text(encoding="utf-8").splitlines()
+    readme = readme or KIT_ROOT / "README.md"
+    try:
+        lines = readme.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise KitError(f"README.md: cannot read the plugin list: {error}") from error
     if lines.count(PLUGINS_HEADING) != 1:
-        raise KitError(f"{AGENTS_NAME}: expected one {PLUGINS_HEADING!r} section")
+        raise KitError(f"README.md: expected one {PLUGINS_HEADING!r} section")
     names = set()
     start = lines.index(PLUGINS_HEADING) + 1
     for number, line in enumerate(lines[start:], start + 1):
@@ -634,15 +940,15 @@ def mapped_plugins(agents=None):
         match = PLUGIN_ENTRY_RE.fullmatch(line)
         if not match:
             raise KitError(
-                f"{AGENTS_NAME}:{number}: a {PLUGINS_HEADING} entry must read "
+                f"README.md:{number}: a {PLUGINS_HEADING} entry must read "
                 "'- foamy-<name> (<what it is>): ~/GitHub/Personal/foamy-<name>. "
                 "Clone from https://github.com/foamrider/foamy-<name>.git if missing.'"
             )
         if match.group(1) in names:
-            raise KitError(f"{AGENTS_NAME}:{number}: {match.group(1)} is listed twice")
+            raise KitError(f"README.md:{number}: {match.group(1)} is listed twice")
         names.add(match.group(1))
     if not names:
-        raise KitError(f"{AGENTS_NAME}: {PLUGINS_HEADING} lists no plugins")
+        raise KitError(f"README.md: {PLUGINS_HEADING} lists no plugins")
     return names
 
 
@@ -670,7 +976,7 @@ def plugin_map_problems(plugin, mapped):
         return [f"could not read the git origin to check the plugin list: {error}"]
     if name is None or name in mapped:
         return []
-    return [f"{name} is not listed under {PLUGINS_HEADING} in foamy-kit's {AGENTS_NAME}; add its line there"]
+    return [f"{name} is not listed under {PLUGINS_HEADING} in foamy-kit's README.md; add its line there"]
 
 
 # ----------------------------------------------------------------------- lint
@@ -1017,7 +1323,7 @@ def cmd_sync(args):
         try:
             add = [n.strip() for n in (args.add or "").split(",") if n.strip()]
             sync_plugin(plugin, names, force=args.force, dry_run=args.dry_run, validate=not args.no_validate, add=add)
-        except KitError as error:
+        except (KitError, OSError, UnicodeError) as error:
             print(f"sync: {error}", file=sys.stderr)
             status = 1
     return status

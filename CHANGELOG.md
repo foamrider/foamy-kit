@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.2 — 2026-12-08
+
+- Local validation and CI reject JavaScript functions with complexity above 20 or nesting deeper than four blocks.
+
 ## 0.19.1 — 2026-12-05
 
 - Numeric settings support inline typing, bounded paste and direct accessible spin-box values and actions.

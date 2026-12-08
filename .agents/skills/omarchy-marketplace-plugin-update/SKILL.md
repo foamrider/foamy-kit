@@ -9,7 +9,7 @@ Publishing needs explicit approval for the commit, the push, and the marketplace
 
 ## Before submitting
 
-1. Identify the plugin checkout (see the plugin list in foamy-kit's `AGENTS.md`), manifest plugin ID, branch, and existing marketplace listing.
+1. Identify the plugin checkout (see the plugin list in foamy-kit's `README.md`), manifest plugin ID, branch, and existing marketplace listing.
    The submission targets `main`: the merge commit of the plugin's release pull request into `main`, never a `dev` commit. Do not offer to move or sync `dev` as part of a release or submission.
 2. Run the repository tests, `git diff --check`, `qmllint`/`qmlformat -n` where relevant, and `omarchy plugin validate <checkout>`.
 3. Commit only the task's files. After the release pull request is merged into `main`, confirm the local `main` equals `origin/main` and record the merge commit's full 40-character SHA.
