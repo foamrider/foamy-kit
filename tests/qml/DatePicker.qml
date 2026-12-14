@@ -138,6 +138,8 @@ ShellRoot {
         property alias ev: bodyEvent
         property alias button: dateButton
         property alias picker: datePicker
+        property alias bare: barePicker
+        property alias hanging: hangingMenu
         property alias lone: lone
         TestEvent {
           id: bodyEvent
@@ -178,6 +180,28 @@ ShellRoot {
             onMonthRequested: function (year, month) {
               shell.asked = shell.asked.concat([[year, month]])
             }
+          }
+        }
+        // No field and no picks: the keys start in the month and stay there.
+        FoamyDatePicker {
+          id: barePicker
+          anchorItem: dateButton
+          mirrored: shell.rtl
+          todayKey: "2026-12-14"
+          selectedKey: "2026-12-03"
+          weekStart: 1
+        }
+        // A popover taller than the window: it keeps off the bar's strip.
+        FoamyMenu {
+          id: hangingMenu
+          beyondCard: true
+          keepWhole: true
+          header: Item {
+            implicitHeight: 2000
+          }
+          FoamyMenuItem {
+            text: "One"
+            iconName: "check"
           }
         }
         FoamyDatePicker {
@@ -263,6 +287,14 @@ ShellRoot {
     // No entry to land on: the highlight stays off.
     tallMenu.focusEntries(1)
     eq(tallMenu.currentIndex, -1, "focusEntries with no usable entry")
+    // revealItem: the least scroll that shows the footer; a new open starts
+    // at the top again.
+    tallMenu.revealItem(tallMenu.footer)
+    var footerAt = tallMenu.footer.mapToItem(tallScroller, 0, 0).y
+    check(tallScroller.contentY > 0 && footerAt >= -0.5 && footerAt + tallMenu.footer.height <= tallScroller.height + 0.5, "revealItem shows the footer " + JSON.stringify([tallScroller.contentY, footerAt]))
+    tallMenu.close()
+    tallMenu.open(false)
+    eq(tallScroller.contentY, 0, "a new open starts at the top")
     tallMenu.close()
 
     body.button.forceActiveFocus()
@@ -395,7 +427,49 @@ ShellRoot {
     picker.grid.putCursor("2026-12-10")
     ev.keyClick(shell.rtl ? Qt.Key_H : Qt.Key_L, Qt.NoModifier, -1)
     eq(picker.grid.cursorKey, "2026-12-11", "the forward letter a day forward")
+    // The keys leave the month (to the field): their cursor goes too.
+    picker.field.focusInput()
+    eq(picker.grid.cursorKey, "", "the keys' cursor goes with the keys")
     picker.close()
+    // A second open() of an open picker changes nothing: Esc still gives
+    // the keys back to the button.
+    picker.open()
+    picker.open()
+    ev.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+    check(!picker.opened && body.button.activeFocus, "open() twice: Esc gives the keys back to the button")
+    // No field, no picks: the keys start on the selected day, and ↑ in the
+    // first week goes on to the last month (nowhere above to go to).
+    var bare = body.bare
+    bare.open()
+    eq([bare.grid.activeFocus, bare.grid.cursorKey], [true, "2026-12-03"], "a bare picker opens with the keys in the month")
+    ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    eq([bare.opened, bare.grid.cursorKey, bare.grid.title], [true, "2026-11-26", "November 2026"], "↑ in the first week: the last month")
+    bare.close()
+    // Popovers keep off the bar's strip: one from a button, and one from a
+    // picker's chip (through the picker's own popover).
+    var hanging = body.hanging
+    hanging.anchorItem = body.button
+    hanging.open(false)
+    var inset = hanging._popup ? hanging._popup.foamyPopoverInsets.top : -1
+    var hangingTop = hanging.panel.mapToItem(hanging.overlayItem, 0, 0).y
+    check(inset > 0 && hangingTop >= inset + FoamyStyle.gap - 0.5, "a popover taller than its room starts below the bar's strip " + JSON.stringify([inset, hangingTop]))
+    hanging.close()
+    picker.chips = [
+      {
+        key: "time",
+        iconName: "clock",
+        text: "09:00"
+      }
+    ]
+    picker.open()
+    hanging.anchorItem = findAll(menu.panel, "foamyDatePickerChip")[0]
+    hanging.open(false)
+    var nestedTop = hanging.panel.mapToItem(hanging.overlayItem, 0, 0).y
+    check(!!hanging._popup && hanging._popup.foamyPopoverInsets.top === inset && nestedTop >= inset + FoamyStyle.gap - 0.5, "a popover from a picker's chip keeps off it too " + JSON.stringify([nestedTop]))
+    // It closes as the popup's state says, through the picker.
+    hanging.close()
+    picker.close()
+    picker.chips = []
     // The date in words, selected: typing replaces it.
     picker.open("today 14:00")
     eq([picker.field.text, picker.field.selectionStart, picker.field.selectionEnd], ["today 14:00", 0, 11], "open(text): the words, selected")

@@ -125,6 +125,7 @@ QtObject {
       if (chip && chip.usable) {
         monthGrid.clearCursor()
         chip.forceActiveFocus()
+        menuImpl.revealItem(chip)
         return true
       }
     }
@@ -144,10 +145,25 @@ QtObject {
     fieldInput.text = text
     fieldInput.focusInput()
     fieldInput.selectAll()
+    menuImpl.revealItem(fieldInput)
   }
   function _toField() {
-    if (_hasField)
-      fieldInput.focusInput()
+    if (!_hasField)
+      return
+    fieldInput.focusInput()
+    menuImpl.revealItem(fieldInput)
+  }
+  // The keys' day in view (a short screen scrolls the picker), once the
+  // month it is in is laid out.
+  function _revealCursor() {
+    if (monthGrid.cursorByKeys)
+      menuImpl.revealItem(monthGrid.cursorCell())
+  }
+  property Connections _cursorWatch: Connections {
+    target: monthGrid
+    function onCursorKeyChanged() {
+      Qt.callLater(root._revealCursor)
+    }
   }
 
   property FoamyMenu _menu: FoamyMenu {

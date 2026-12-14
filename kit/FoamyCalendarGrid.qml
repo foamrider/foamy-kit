@@ -149,6 +149,22 @@ FocusScope {
   function cursorToToday() {
     putCursor(todayKey)
   }
+  // The day cell under the cursor (null without one, or before it is built).
+  function cursorCell() {
+    var found = null
+    var walk = function (item) {
+      for (let i = 0; i < item.children.length && !found; i++) {
+        const child = item.children[i]
+        if (child.objectName === "foamyCalendarDay" && child.modelData.key === _cursorKey)
+          found = child
+        else
+          walk(child)
+      }
+    }
+    if (_cursorKey !== "")
+      walk(root)
+    return found
+  }
   // dayActivated(cursor); false when there is no cursor.
   function activateCursor() {
     if (_cursorKey === "")
