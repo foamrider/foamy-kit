@@ -1,0 +1,408 @@
+import QtQuick
+import QtTest
+import Quickshell
+import qs.Commons
+import qs.Ui
+import "harness"
+import "plugin/kit"
+
+// FoamyDatePicker in a real FoamyPopup on the simulated screen: it drops
+// from its button as a raised menu in the card, with the caret in the
+// field, the quick picks (with their detail) and the selected day's month;
+// Enter sends the words (not an empty field); ↓/↑ walk field → picks →
+// month and back (↑ in the first week, ↑ on the first pick); in the month
+// ←/→ (mirrored in RTL), ↓, PgDn, t and Enter; a click on a day or a pick;
+// Esc closes and gives the keys back. A FoamyCalendarGrid on its own: the
+// week start, ISO week numbers, ‹ › ask for a month without changing
+// `month`. FOAMY_RTL=1 mirrors. The open picker is saved to FOAMY_OUT.
+ShellRoot {
+  id: shell
+  readonly property string host: Quickshell.env("FOAMY_HOST")
+  readonly property bool rtl: Quickshell.env("FOAMY_RTL") === "1"
+  readonly property string tag: host + "/" + (rtl ? "rtl" : "ltr") + "@" + Quickshell.env("FOAMY_SCALE")
+  property int checks: 0
+  property int failures: 0
+  function check(ok, label) {
+    checks++
+    if (!ok) {
+      failures++
+      console.log("FOAMY FAIL " + tag + " " + label)
+    }
+  }
+  function eq(actual, expected, label) {
+    check(JSON.stringify(actual) === JSON.stringify(expected), label + ": got " + JSON.stringify(actual) + ", expected " + JSON.stringify(expected))
+  }
+  function findAll(item, name, out) {
+    out = out || []
+    if (!item)
+      return out
+    if (item.objectName === name)
+      out.push(item)
+    for (var i = 0; i < item.children.length; i++)
+      findAll(item.children[i], name, out)
+    return out
+  }
+  function dayCell(grid, key) {
+    return findAll(grid, "foamyCalendarDay").filter(function (cell) {
+      return cell.modelData.key === key
+    })[0] || null
+  }
+
+  FloatingWindow {
+    id: window
+    implicitWidth: 1920
+    implicitHeight: 1080
+    color: "black"
+    ScreenSim {
+      id: sim
+    }
+    // A plain host (no popup card to grow): a menu too tall for either side
+    // of its button. keepWhole slides it up over the button, whole.
+    Item {
+      id: plainHost
+      x: 40
+      y: 300
+      width: 400
+      height: 600
+      Rectangle {
+        id: midButton
+        x: 300
+        y: 250
+        width: 28
+        height: 28
+      }
+    }
+  }
+  FoamyMenu {
+    id: wholeMenu
+    host: plainHost
+    anchorItem: midButton
+    keepWhole: true
+    header: Item {
+      implicitHeight: 400
+    }
+    FoamyMenuItem {
+      text: "One"
+      iconName: "check"
+    }
+  }
+  FoamyMenu {
+    id: cutMenu
+    host: plainHost
+    anchorItem: midButton
+    header: Item {
+      implicitHeight: 400
+    }
+    FoamyMenuItem {
+      text: "One"
+      iconName: "check"
+    }
+  }
+  MockBar {
+    id: bar
+  }
+
+  property var picked: []
+  property var typed: []
+  property int quick: 0
+  property var chipActivations: []
+  property var chipRemovals: []
+  // The lone grid's month requests; its `month` stays.
+  property var asked: []
+
+  FoamyPopup {
+    id: popup
+    anchorItem: sim.anchor
+    bar: bar
+    open: true
+    body: Component {
+      FocusScope {
+        id: bodyRoot
+        property alias ev: bodyEvent
+        property alias button: dateButton
+        property alias picker: datePicker
+        property alias lone: lone
+        TestEvent {
+          id: bodyEvent
+        }
+        implicitHeight: column.implicitHeight
+        LayoutMirroring.enabled: shell.rtl
+        LayoutMirroring.childrenInherit: true
+        Column {
+          id: column
+          width: parent.width
+          spacing: FoamyStyle.gap
+          FoamyHeroBand {
+            width: parent.width
+            iconName: "calendar"
+            title: "Date picker"
+          }
+          FoamyAction {
+            id: dateButton
+            x: FoamyStyle.padding
+            iconName: "calendar"
+            label: "Fri 18 Dec"
+            focusable: true
+          }
+          FoamyCalendarGrid {
+            id: lone
+            x: FoamyStyle.padding
+            width: parent.width - FoamyStyle.padding * 2
+            year: 2021
+            month: 0
+            weekStart: 0
+            showWeekNumbers: true
+            todayKey: "2021-01-04"
+            dayOverlay: Component {
+              FoamyCalendarDayOverlay {
+                objectName: "overlayProbe"
+              }
+            }
+            onMonthRequested: function (year, month) {
+              shell.asked = shell.asked.concat([[year, month]])
+            }
+          }
+        }
+        FoamyDatePicker {
+          id: datePicker
+          anchorItem: dateButton
+          mirrored: shell.rtl
+          todayKey: "2026-12-14"
+          selectedKey: "2026-12-18"
+          ringedKeys: ({
+              "2026-12-25": true,
+              "2026-12-18": true,
+              "2026-12-14": true
+            })
+          weekStart: 1
+          placeholderText: "Type a date"
+          FoamyMenuItem {
+            objectName: "pickToday"
+            text: "Today"
+            detail: "Mon"
+            iconName: "calendar"
+            onTriggered: shell.quick++
+          }
+          FoamyMenuItem {
+            text: "Tomorrow"
+            detail: "Tue"
+            iconName: "sun"
+            onTriggered: shell.quick += 10
+          }
+          onDayPicked: function (key) {
+            shell.picked = shell.picked.concat([key])
+          }
+          onTextSubmitted: function (text) {
+            shell.typed = shell.typed.concat([text])
+          }
+          onChipActivated: function (key, chip) {
+            shell.chipActivations = shell.chipActivations.concat([key + " " + chip.objectName])
+          }
+          onChipRemoved: function (key) {
+            shell.chipRemovals = shell.chipRemovals.concat([key])
+          }
+        }
+      }
+    }
+  }
+
+  Timer {
+    interval: 400
+    running: true
+    onTriggered: step1()
+  }
+
+  function step1() {
+    var body = popup.bodyItem
+    var picker = body.picker
+    var ev = body.ev
+    var card = popup.cardItem
+    // The lone grid: Sunday first, ISO weeks of each row's Thursday.
+    var lone = body.lone
+    eq(lone.weeks.map(w => w.week), [53, 1, 2, 3, 4, 5], "week numbers")
+    eq(lone.weeks[0].days[0].key, "2020-12-27", "a Sunday start")
+    check(findAll(lone, "weekColumnBackground")[0].visible, "the week column shows")
+    var overlays = findAll(lone, "overlayProbe")
+    eq([overlays.length, overlays[0] && overlays[0].day ? overlays[0].day.key : ""], [42, "2020-12-27"], "a day overlay on each day, with its day")
+    lone.stepMonth(1)
+    eq([shell.asked, lone.month], [[[2021, 1]], 0], "› asks for the next month and leaves `month`")
+
+    // keepWhole: the whole menu, its bottom on the host's margin, over the
+    // button; without it the menu stays under the button and is cut.
+    wholeMenu.open(false)
+    var natural = wholeMenu.overlayItem.naturalHeight
+    var at = wholeMenu.panel.mapToItem(plainHost, 0, 0)
+    check(Math.abs(wholeMenu.panel.height - natural) < 1.01 && Math.abs(at.y + natural - (plainHost.height - FoamyStyle.gap)) < 1.01 && at.y < midButton.y, "keepWhole: whole, slid up over its button " + JSON.stringify([at.y, wholeMenu.panel.height, natural]))
+    wholeMenu.close()
+    cutMenu.open(false)
+    var cut = cutMenu.panel.mapToItem(plainHost, 0, 0)
+    check(cutMenu.panel.height < natural - 1 && cut.y >= midButton.y + midButton.height, "without keepWhole: under its button, cut " + JSON.stringify([cut.y, cutMenu.panel.height]))
+    cutMenu.close()
+
+    body.button.forceActiveFocus()
+    picker.open()
+    var menu = picker.menu
+    // A popover: in the popup's window, hanging past the card's bottom
+    // edge from under its button; the card doesn't grow for it.
+    var reserve = body.button
+    while (reserve && !("foamyMenuReserve" in reserve))
+      reserve = reserve.parent
+    check(picker.opened && menu.overlayItem.parent !== card && menu.overlayItem.parent.parent === null, "opens in the popup's window, not its card")
+    var top = menu.panel.mapToItem(card, 0, 0)
+    var under = body.button.mapToItem(card, 0, body.button.height).y
+    check(top.y >= under && top.y <= under + FoamyStyle.gapSmall + 1 && top.y + menu.panel.height > card.height + 1 && reserve.foamyMenuReserve === 0, "hangs from its button past the card's edge, the card as it was " + JSON.stringify([top.y, under, menu.panel.height, card.height, reserve.foamyMenuReserve]))
+    check(menu.raised, "a raised menu")
+    check(picker.field.inputActiveFocus, "the caret is in the field")
+    eq(picker.grid.title, "December 2026", "the selected day's month")
+    eq(menu.currentIndex, -1, "no pick highlighted")
+    check(Math.abs(menu.panel.height - menu.overlayItem.naturalHeight) < 1.01, "the whole picker shows " + [menu.panel.height, menu.overlayItem.naturalHeight])
+    var selected = dayCell(picker.grid, "2026-12-18")
+    check(selected && selected.selected && selected.border.width > 0, "the selected day is marked")
+    check(dayCell(picker.grid, "2026-12-14").border.width > 0, "today is outlined")
+    var ringOf = function (key) {
+      return findAll(dayCell(picker.grid, key), "foamyCalendarRing")[0].visible
+    }
+    eq(["2026-12-25", "2026-12-18", "2026-12-14", "2026-12-24"].map(ringOf), [true, false, false, false], "a dashed ring on a ringed day, not on the selected day, today or another")
+    // Enter on an empty field does nothing; words go out and close it.
+    ev.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+    check(picker.opened && shell.typed.length === 0, "Enter on an empty field")
+    ev.keyClick(Qt.Key_F, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_R, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_I, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+    eq([shell.typed, picker.opened], [["fri"], false], "Enter sends the words and closes")
+    check(body.button.activeFocus, "the keys go back to the button")
+
+    picker.open()
+    eq(picker.field.text, "", "the field opens empty")
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    eq([menu.currentIndex, picker.field.inputActiveFocus], [0, false], "↓ from the field: the first pick")
+    ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    check(picker.field.inputActiveFocus && menu.currentIndex === -1, "↑ on the first pick: the field")
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    eq(menu.currentIndex, 1, "↓: the second pick")
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    var grid = picker.grid
+    check(grid.activeFocus && menu.currentIndex === -1, "↓ past the last pick: the month")
+    eq([grid.cursorKey, grid.cursorByKeys], ["2026-12-18", true], "the cursor starts on the selected day")
+    ev.keyClick(shell.rtl ? Qt.Key_Left : Qt.Key_Right, Qt.NoModifier, -1)
+    eq(grid.cursorKey, "2026-12-19", "forward a day")
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    eq(grid.cursorKey, "2026-12-26", "↓ a week")
+    ev.keyClick(Qt.Key_PageDown, Qt.NoModifier, -1)
+    eq([grid.cursorKey, grid.title], ["2027-01-26", "January 2027"], "PgDn a month")
+    ev.keyClick(Qt.Key_T, Qt.NoModifier, -1)
+    eq([grid.cursorKey, grid.title], ["2026-12-14", "December 2026"], "t: today")
+    // A day back past the month's start shows the last month.
+    grid.putCursor("2026-12-01")
+    ev.keyClick(shell.rtl ? Qt.Key_Right : Qt.Key_Left, Qt.NoModifier, -1)
+    eq([grid.cursorKey, grid.title], ["2026-11-30", "November 2026"], "back a day onto November's: November")
+    ev.keyClick(Qt.Key_T, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    eq(grid.cursorKey, "2026-12-07", "↑ a week")
+    ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    eq([menu.currentIndex, grid.activeFocus, grid.cursorKey, grid.title], [1, false, "", "December 2026"], "↑ out of the month: the last pick")
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+    eq([shell.picked, picker.opened], [["2026-12-18"], false], "Enter picks the cursor's day and closes")
+
+    // A click on a day, then on a pick (once the month is laid out).
+    picker.open()
+    clickTimer.start()
+  }
+  Timer {
+    id: clickTimer
+    interval: 200
+    onTriggered: shell.step2()
+  }
+  function step2() {
+    var body = popup.bodyItem
+    var picker = body.picker
+    var menu = picker.menu
+    var ev = body.ev
+    var cell = dayCell(picker.grid, "2026-12-24")
+    ev.mouseClick(cell, cell.width / 2, cell.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+    eq([shell.picked, picker.opened], [["2026-12-18", "2026-12-24"], false], "a click picks a day")
+    picker.open()
+    var rows = findAll(menu.panel, "foamyMenuRow")
+    ev.mouseClick(rows[0], rows[0].width / 2, rows[0].height / 2, Qt.LeftButton, Qt.NoModifier, -1)
+    eq([shell.quick, picker.opened], [1, false], "a click on a pick")
+    // Esc in the field closes and gives the keys back.
+    picker.open()
+    ev.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+    check(!picker.opened && body.button.activeFocus, "Esc closes, the keys back on the button")
+    // The date in words, selected: typing replaces it.
+    picker.open("today 14:00")
+    eq([picker.field.text, picker.field.selectionStart, picker.field.selectionEnd], ["today 14:00", 0, 11], "open(text): the words, selected")
+    ev.keyClick(Qt.Key_F, Qt.NoModifier, -1)
+    eq(picker.field.text, "f", "typing replaces them")
+    picker.close()
+    // Chips under the month: ↓ out of the month to them; Enter hands the
+    // chip to the owner, the picker open; an × (Delete) removes and closes;
+    // focusField puts words in the field.
+    picker.chips = [
+      {
+        key: "time",
+        iconName: "clock",
+        text: "09:00",
+        removeTooltip: "Remove time"
+      },
+      {
+        key: "repeat",
+        iconName: "repeat",
+        text: "every monday",
+        removeTooltip: "Stop repeating"
+      }
+    ]
+    picker.open("")
+    picker.grid.enter()
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    var chips = findAll(menu.panel, "foamyDatePickerChip")
+    check(chips.length === 2 && chips[0].activeFocus && picker.grid.cursorKey === "", "↓ out of the month: the first chip")
+    ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    check(picker.grid.activeFocus && picker.grid.cursorKey === "2026-12-18", "↑ from the first chip: the month")
+    picker.grid.leftBottom()
+    ev.keyClick(Qt.Key_Return, Qt.NoModifier, -1)
+    eq([shell.chipActivations, picker.opened], [["time foamyDatePickerChip"], true], "Enter hands the chip to the owner; the picker stays")
+    picker.focusField("every ")
+    check(picker.field.inputActiveFocus && picker.field.text === "every " && picker.field.selectionEnd === 6, "focusField: the words, selected, the keys there")
+    picker.close()
+    picker.open("")
+    picker.grid.enter()
+    picker.grid.leftBottom()
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_Delete, Qt.NoModifier, -1)
+    eq([shell.chipRemovals, picker.opened], [["repeat"], false], "Delete on a chip removes it and closes")
+    // The picture: the picks' cursor on the first, a Time and a Repeat chip.
+    picker.chips = [
+      {
+        key: "time",
+        iconName: "clock",
+        text: "09:00",
+        removeTooltip: "Remove time"
+      },
+      {
+        key: "repeat",
+        iconName: "repeat",
+        text: "every monday at 9",
+        removeTooltip: "Stop repeating"
+      }
+    ]
+    picker.open()
+    ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    shotTimer.start()
+  }
+  Timer {
+    id: shotTimer
+    interval: 300
+    onTriggered: popup.bodyItem.picker.menu.overlayItem.grabToImage(function (result) {
+      result.saveToFile(Quickshell.env("FOAMY_OUT") + "/date-picker.png")
+      popup.bodyItem.picker.close()
+      console.log("FOAMY RESULT " + shell.tag + " checks=" + shell.checks + " failures=" + shell.failures)
+      console.log("FOAMY DONE")
+      Qt.quit()
+    })
+  }
+}

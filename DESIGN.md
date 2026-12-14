@@ -132,6 +132,13 @@ component instead of restating the rule. `check.sh` lints the rules marked *(lin
   over a `FoamyShadow` (the shadow is drawn without effects, so it shows
   under the software renderer too). A list that hangs from a field (Quick
   Add suggestions, the field's error) starts `gapSmall` under it.
+- **Dates**: pick a day with `FoamyDatePicker` (a raised FoamyMenu popover
+  that may hang past the card's edge in the popup's own window, so the card
+  never grows: a field for words when the service reads them, quick picks
+  with their weekday in `detail`, then the month), never a menu of days of
+  your own. Show a month
+  with `FoamyCalendarGrid`: today and the selected day outlined in the
+  accent, the selected day filled, days of the next and last month muted.
 - **Rows**: `FoamyCursorSurface` (stock CursorSurface, foamy radius), insets
   `gapLarge`, icon `iconSize`, name `body`, detail `caption` secondary.
 - **Actions**: `FoamyAction` (28, icon 15, hover fill, tooltip). Settings button =

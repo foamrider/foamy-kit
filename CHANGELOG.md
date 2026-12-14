@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.0 — 2026-12-14
+
+- Add `FoamyCalendar` (opt-in): `FoamyCalendar.js` day keys and six-week month grids, and `FoamyCalendarGrid`, the month view with ‹ ›, optional ISO week numbers, a day overlay, dashed rings on `ringedKeys` (a repeating date's next days), and a pointer and keyboard cursor. Its texts ("{month} {year}", "Previous month", "Next month", "Week") are in `kit/i18n-texts.json`.
+- Add `FoamyDatePicker` (opt-in): a raised menu with a field for a date in words (`open(text)` starts it selected), the caller's quick picks, a month, and `chips` under the month (Todoist's Time and Repeat): an × removes; a click hands the chip to the owner, which opens its own dialog or menu from it (`chipActivated`). `focusField(text)` puts words in the field. Add it with `sync.sh <plugin> --add FoamyDatePicker`.
+- FoamyIcon: 36 Lucide 1.65.0 icons (lucide-static) that Todoist's project icons map to: apple, book, briefcase, brush-cleaning, cake, chart-line, coffee, dog, dollar-sign, file-text, flask-conical, gift, graduation-cap, headset, heart, house, lightbulb, list-checks, network, paintbrush, palette, pill, pin, pizza, plane, puzzle, smile, sofa, sparkles, square-terminal, star, stethoscope, telescope, umbrella, video, volleyball. 163 names.
+- `FoamyMenu` takes a `header` and a `footer` item around its entries, and emits `leftTop()` and `leftBottom()` when ↑ or ↓ passes the first or last entry. `focusEntries(edge)` gives the keys back to the entries. With `keepWhole`, a menu that fits the card but not beside its button slides up over the button instead of scrolling. With `beyondCard`, it is a popover in the popup's window that may hang past the card's edge, so the card never grows (FoamyDatePicker uses it). `FoamyMenuItem.detail` shows a short secondary text at the row's trailing end.
+
 ## 0.19.2 — 2026-12-08
 
 - Local validation and CI reject JavaScript functions with complexity above 20 or nesting deeper than four blocks.

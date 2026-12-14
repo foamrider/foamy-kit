@@ -20,6 +20,7 @@ run node prefs.test.cjs
 run node native.test.cjs
 run node text.test.cjs
 run node schedule.test.cjs
+run node calendar.test.cjs
 run node i18n.test.cjs
 run python3 -I test_sync_check.py
 run python3 -I test_validate.py
@@ -45,6 +46,7 @@ run python3 -I test_band_field.py
 run python3 -I test_click_away.py
 run python3 -I test_popup_keys.py
 run python3 -I test_menu.py
+run python3 -I test_date_picker.py
 run python3 -I test_settings_header.py
 run python3 -I test_components.py
 run python3 -I test_button_states.py
