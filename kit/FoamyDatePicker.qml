@@ -76,7 +76,7 @@ QtObject {
   property int _viewMonth: 0
 
   function open(text) {
-    if (!anchorItem)
+    if (!anchorItem || menuImpl.opened)
       return
     var shown = Calendar.parseKey(selectedKey) || Calendar.parseKey(todayKey)
     var now = new Date()
@@ -189,6 +189,11 @@ QtObject {
           root._fromField()
         } else if (event.key === Qt.Key_Up)
           event.accepted = true
+        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+          // The field would pass the keys on, behind the open picker.
+          event.accepted = true
+          root.close()
+        }
       }
     }
     Rectangle {
@@ -221,7 +226,8 @@ QtObject {
       selectedKey: root.selectedKey
       ringedKeys: root.ringedKeys
       keyNavigation: true
-      exitAtTop: true
+      // Up out of the month only to somewhere: a pick or the field.
+      exitAtTop: root._hasField || menuImpl.entries.some((entry, i) => menuImpl.selectable(i))
       exitAtBottom: root.chips.some(chip => chip.enabled !== false)
       onMonthRequested: function (year, month) {
         root._viewYear = year
@@ -233,7 +239,7 @@ QtObject {
       onLeftBottom: root._focusChip(0, 1)
       onLeftTop: {
         monthGrid.clearCursor()
-        if (menuImpl.entries.length > 0)
+        if (menuImpl.entries.some((entry, i) => menuImpl.selectable(i)))
           menuImpl.focusEntries(1)
         else
           root._toField()

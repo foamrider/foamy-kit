@@ -1,5 +1,7 @@
 // Unit tests for kit/FoamyCalendar.js (QML JS library, loaded in node
 // through kit/node-loader.cjs, the way plugins load it).
+// A zone with daylight saving, so a day step across the change is tested.
+process.env.TZ = "Europe/Oslo";
 const assert = require("assert");
 const test = require("node:test");
 const Calendar = require("../kit/node-loader.cjs").load("FoamyCalendar");

@@ -87,6 +87,23 @@ ShellRoot {
     }
   }
   FoamyMenu {
+    id: tallMenu
+    host: plainHost
+    anchorItem: midButton
+    keepWhole: true
+    header: Item {
+      implicitHeight: 400
+    }
+    footer: Item {
+      implicitHeight: 300
+    }
+    FoamyMenuItem {
+      text: "Off"
+      iconName: "check"
+      enabled: false
+    }
+  }
+  FoamyMenu {
     id: cutMenu
     host: plainHost
     anchorItem: midButton
@@ -238,6 +255,15 @@ ShellRoot {
     var cut = cutMenu.panel.mapToItem(plainHost, 0, 0)
     check(cutMenu.panel.height < natural - 1 && cut.y >= midButton.y + midButton.height, "without keepWhole: under its button, cut " + JSON.stringify([cut.y, cutMenu.panel.height]))
     cutMenu.close()
+    // Taller than the whole room: as much as fits, the rest (the header and
+    // the footer too) scrolls, all of it reachable.
+    tallMenu.open(false)
+    var tallScroller = findAll(tallMenu.panel, "foamyMenuScroller")[0]
+    check(Math.abs(tallMenu.panel.height - (plainHost.height - FoamyStyle.gap * 2)) < 1.01 && tallScroller.interactive && Math.abs(tallScroller.contentHeight - (tallMenu.overlayItem.naturalHeight - FoamyStyle.borderWidth * 2)) < 1.01, "too tall: the room's height, all of it scrolling " + JSON.stringify([tallMenu.panel.height, tallScroller.height, tallScroller.contentHeight, tallMenu.overlayItem.naturalHeight]))
+    // No entry to land on: the highlight stays off.
+    tallMenu.focusEntries(1)
+    eq(tallMenu.currentIndex, -1, "focusEntries with no usable entry")
+    tallMenu.close()
 
     body.button.forceActiveFocus()
     picker.open()
@@ -260,7 +286,8 @@ ShellRoot {
     check(selected && selected.selected && selected.border.width > 0, "the selected day is marked")
     check(dayCell(picker.grid, "2026-12-14").border.width > 0, "today is outlined")
     var ringOf = function (key) {
-      return findAll(dayCell(picker.grid, key), "foamyCalendarRing")[0].visible
+      var ring = findAll(dayCell(picker.grid, key), "foamyCalendarRing")[0]
+      return !!ring && ring.visible
     }
     eq(["2026-12-25", "2026-12-18", "2026-12-14", "2026-12-24"].map(ringOf), [true, false, false, false], "a dashed ring on a ringed day, not on the selected day, today or another")
     // Enter on an empty field does nothing; words go out and close it.
@@ -328,10 +355,47 @@ ShellRoot {
     var rows = findAll(menu.panel, "foamyMenuRow")
     ev.mouseClick(rows[0], rows[0].width / 2, rows[0].height / 2, Qt.LeftButton, Qt.NoModifier, -1)
     eq([shell.quick, picker.opened], [1, false], "a click on a pick")
+    // A pointer resting on the month while the keys step a month: the new
+    // day under it doesn't take the keys' cursor (Enter picks the keys' day).
+    picker.open()
+    picker.grid.enter()
+    var c24 = dayCell(picker.grid, "2026-12-24")
+    ev.mouseMove(c24, c24.width / 2, c24.height / 2, -1, Qt.NoButton, Qt.NoModifier)
+    eq([picker.grid.cursorKey, picker.grid.cursorByKeys], ["2026-12-24", false], "a moved pointer takes the cursor")
+    ev.keyClick(shell.rtl ? Qt.Key_Left : Qt.Key_Right, Qt.NoModifier, -1)
+    ev.keyClick(Qt.Key_PageDown, Qt.NoModifier, -1)
+    restTimer.start()
+  }
+  Timer {
+    id: restTimer
+    interval: 300
+    onTriggered: shell.step3()
+  }
+  function step3() {
+    var body = popup.bodyItem
+    var picker = body.picker
+    var menu = picker.menu
+    var ev = body.ev
+    eq([picker.grid.cursorKey, picker.grid.cursorByKeys], ["2027-01-25", true], "a month on, the keys' day stays under a resting pointer")
+    picker.close()
     // Esc in the field closes and gives the keys back.
     picker.open()
     ev.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
     check(!picker.opened && body.button.activeFocus, "Esc closes, the keys back on the button")
+    // Tab and Shift+Tab in the field close it too, never the keys behind it.
+    picker.open()
+    ev.keyClick(Qt.Key_Tab, Qt.NoModifier, -1)
+    check(!picker.opened && body.button.activeFocus, "Tab in the field closes, the keys back on the button")
+    picker.open()
+    ev.keyClick(Qt.Key_Backtab, Qt.ShiftModifier, -1)
+    check(!picker.opened && body.button.activeFocus, "Shift+Tab in the field closes, the keys back on the button")
+    // h and l go with the reading direction, as ← and →.
+    picker.open()
+    picker.grid.enter()
+    picker.grid.putCursor("2026-12-10")
+    ev.keyClick(shell.rtl ? Qt.Key_H : Qt.Key_L, Qt.NoModifier, -1)
+    eq(picker.grid.cursorKey, "2026-12-11", "the forward letter a day forward")
+    picker.close()
     // The date in words, selected: typing replaces it.
     picker.open("today 14:00")
     eq([picker.field.text, picker.field.selectionStart, picker.field.selectionEnd], ["today 14:00", 0, 11], "open(text): the words, selected")
@@ -399,7 +463,9 @@ ShellRoot {
     interval: 300
     onTriggered: popup.bodyItem.picker.menu.overlayItem.grabToImage(function (result) {
       result.saveToFile(Quickshell.env("FOAMY_OUT") + "/date-picker.png")
-      popup.bodyItem.picker.close()
+      // A popover closes as its popup closes, not when the card has faded.
+      popup.open = false
+      shell.check(!popup.bodyItem.picker.opened, "the picker closes with its popup")
       console.log("FOAMY RESULT " + shell.tag + " checks=" + shell.checks + " failures=" + shell.failures)
       console.log("FOAMY DONE")
       Qt.quit()
