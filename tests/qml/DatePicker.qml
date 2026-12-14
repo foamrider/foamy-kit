@@ -295,6 +295,27 @@ ShellRoot {
     tallMenu.close()
     tallMenu.open(false)
     eq(tallScroller.contentY, 0, "a new open starts at the top")
+    // A wheel glide still running would write over the top and a reveal:
+    // both stop it.
+    var tallWheel = tallScroller.parent.data.filter(function (item) {
+      return item && item.target === tallScroller && "destination" in item
+    })[0]
+    tallWheel.wheel({
+      angleDelta: {
+        y: -120
+      }
+    })
+    check(!isNaN(tallWheel.destination), "a wheel notch glides " + tallWheel.destination)
+    tallMenu.close()
+    tallMenu.open(false)
+    check(isNaN(tallWheel.destination) && tallScroller.contentY === 0, "an open stops a glide, at the top " + JSON.stringify([tallWheel.destination, tallScroller.contentY]))
+    tallWheel.wheel({
+      angleDelta: {
+        y: -120
+      }
+    })
+    tallMenu.revealItem(tallMenu.header)
+    check(isNaN(tallWheel.destination) && tallScroller.contentY === 0, "a reveal stops a glide that would hide its item " + JSON.stringify([tallWheel.destination, tallScroller.contentY]))
     tallMenu.close()
 
     body.button.forceActiveFocus()
@@ -466,8 +487,67 @@ ShellRoot {
     hanging.open(false)
     var nestedTop = hanging.panel.mapToItem(hanging.overlayItem, 0, 0).y
     check(!!hanging._popup && hanging._popup.foamyPopoverInsets.top === inset && nestedTop >= inset + FoamyStyle.gap - 0.5, "a popover from a picker's chip keeps off it too " + JSON.stringify([nestedTop]))
-    // It closes as the popup's state says, through the picker.
     hanging.close()
+    picker.close()
+    // Taller than its room, the picker scrolls: the keys' place stays in
+    // view, a chip far down, the day (a month on too), the field.
+    var many = []
+    for (var c = 0; c < 240; c++)
+      many.push({
+        key: "c" + c,
+        iconName: "clock",
+        text: "Chip " + c
+      })
+    picker.chips = many
+    picker.open("")
+    tallTimer.start()
+  }
+  function shownIn(scroller, item) {
+    var y = item.mapToItem(scroller, 0, 0).y
+    return y >= -0.5 && y + item.height <= scroller.height + 0.5
+  }
+  Timer {
+    id: tallTimer
+    interval: 200
+    onTriggered: shell.step4()
+  }
+  function step4() {
+    var body = popup.bodyItem
+    var picker = body.picker
+    var menu = picker.menu
+    var ev = body.ev
+    var pickerScroller = findAll(menu.panel, "foamyMenuScroller")[0]
+    check(pickerScroller.contentHeight > pickerScroller.height * 2, "a picker taller than its room " + JSON.stringify([pickerScroller.contentHeight, pickerScroller.height]))
+    var chipItems = findAll(menu.panel, "foamyDatePickerChip")
+    picker.grid.enter()
+    picker.grid.putCursor("2026-12-28")
+    for (var down = 0; down < 240; down++)
+      ev.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
+    check(chipItems[239].activeFocus && shownIn(pickerScroller, chipItems[239]), "↓ through the chips: the last one in view")
+    for (var up = 0; up < 240; up++)
+      ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    picker.grid.putCursor("2026-12-28")
+    menu.revealItem(chipItems[239])
+    ev.keyClick(Qt.Key_PageDown, Qt.NoModifier, -1)
+    monthOnTimer.start()
+  }
+  Timer {
+    id: monthOnTimer
+    interval: 200
+    onTriggered: shell.step5()
+  }
+  function step5() {
+    var body = popup.bodyItem
+    var picker = body.picker
+    var menu = picker.menu
+    var ev = body.ev
+    var pickerScroller = findAll(menu.panel, "foamyMenuScroller")[0]
+    var cell = picker.grid.cursorCell()
+    check(picker.grid.cursorKey === "2027-01-28" && !!cell && shownIn(pickerScroller, cell), "the keys' day a month on, in view " + JSON.stringify([picker.grid.cursorKey, pickerScroller.contentY]))
+    menu.revealItem(findAll(menu.panel, "foamyDatePickerChip")[239])
+    for (var up = 0; up < 20 && !picker.field.inputActiveFocus; up++)
+      ev.keyClick(Qt.Key_Up, Qt.NoModifier, -1)
+    check(picker.field.inputActiveFocus && shownIn(pickerScroller, picker.field), "↑ to the field: in view")
     picker.close()
     picker.chips = []
     // The date in words, selected: typing replaces it.
@@ -537,9 +617,14 @@ ShellRoot {
     interval: 300
     onTriggered: popup.bodyItem.picker.menu.overlayItem.grabToImage(function (result) {
       result.saveToFile(Quickshell.env("FOAMY_OUT") + "/date-picker.png")
-      // A popover closes as its popup closes, not when the card has faded.
+      // A popover closes as its popup closes, not when the card has faded;
+      // one opened from it (a chip's menu) too.
+      var hanging = popup.bodyItem.hanging
+      hanging.anchorItem = shell.findAll(popup.bodyItem.picker.menu.panel, "foamyDatePickerChip")[0]
+      hanging.open(false)
+      shell.check(hanging.opened, "a chip's popover is open")
       popup.open = false
-      shell.check(!popup.bodyItem.picker.opened, "the picker closes with its popup")
+      shell.check(!popup.bodyItem.picker.opened && !hanging.opened, "the picker and its chip's popover close with their popup")
       console.log("FOAMY RESULT " + shell.tag + " checks=" + shell.checks + " failures=" + shell.failures)
       console.log("FOAMY DONE")
       Qt.quit()
