@@ -17,10 +17,13 @@ import QtQuick
 // current choice of a set (one entry), where a menu opened from the keys
 // starts (FoamyMenu.open(true)). A multi-select menu (labels) with exactly
 // one checked entry starts on it too, so there Enter unchecks it.
+// `detail` is a short secondary text at the row's trailing end (the
+// weekday a date pick lands on).
 QtObject {
   id: root
 
   property string text: ""
+  property string detail: ""
   property string iconName: ""
   property color iconColor: "transparent"   // transparent = the menu's text colour
   property bool enabled: true

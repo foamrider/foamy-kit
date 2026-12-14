@@ -35,5 +35,7 @@
   "FoamyPrefs": {"files": ["FoamyPrefs.js", "FoamyPrefsQueue.qml", "node-loader.cjs"], "deps": []},
   "FoamyText": {"files": ["FoamyText.js", "node-loader.cjs"], "deps": []},
   "FoamySchedule": {"files": ["FoamySchedule.js", "FoamyScheduleDay.qml", "node-loader.cjs"], "deps": ["SafeTextField", "FoamyStyle", "FoamyPalette", "FoamyI18n"], "optIn": true},
+  "FoamyCalendar": {"files": ["FoamyCalendar.js", "FoamyCalendarGrid.qml", "FoamyCalendarDayOverlay.qml", "node-loader.cjs"], "deps": ["FoamyAction", "FoamyStyle", "FoamyPalette", "FoamyI18n"], "optIn": true},
+  "FoamyDatePicker": {"files": ["FoamyDatePicker.qml"], "deps": ["FoamyCalendar", "FoamyMenu", "SafeTextField", "FoamyStyle", "FoamyPalette", "FoamyI18n"], "optIn": true},
   "FoamyNative": {"files": ["FoamyNative.js", "node-loader.cjs", "native/native.py", "native/build-native.sh", "rust/release.toml", "rust/foamy-helper/Cargo.toml", "rust/foamy-helper/src/**/*.rs"], "rootFiles": {".github/workflows/verify-native.yml": "native/verify-native.yml", "rust-toolchain.toml": "rust/rust-toolchain.toml"}, "deps": [], "optIn": true}
 }
