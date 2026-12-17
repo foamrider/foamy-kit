@@ -115,6 +115,20 @@ KeyboardPanel {
   Loader {
     id: bodyLoader
     property real foamyMenuReserve: 0
+    // A popover in the popup's window (FoamyMenu.beyondCard) closes with the
+    // popup, not when the card has faded, and keeps off the bar's strip:
+    // its insets from the window's edges.
+    readonly property bool foamyPopupOpen: root.open
+    readonly property var foamyPopoverInsets: {
+      const strip = (Number(root.barThickness) || 0) + (Number(root.gap) || 0)
+      const side = root.barPos || "top"
+      return {
+        top: side === "top" ? strip : 0,
+        bottom: side === "bottom" ? strip : 0,
+        left: side === "left" ? strip : 0,
+        right: side === "right" ? strip : 0
+      }
+    }
     // Where a click-away gives the keys back (FoamyClickAway).
     readonly property Item foamyKeyHome: root.focusTarget === bodyLoader ? root.bodyItem : root.focusTarget
     anchors.fill: parent

@@ -89,7 +89,6 @@ kit/FoamyInfoNote.qml: block-scope-var-declaration: var declaration in block sco
 kit/FoamyInfoNote.qml: missing-property: Member "ensureVisible" not found on type "QQuickItem" | if (typeof item.ensureVisible === "function") {
 kit/FoamyInfoNote.qml: missing-property: Member "ensureVisible" not found on type "QQuickItem" | item.ensureVisible(note)
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var i = 0; i < level.length; i++) {
-kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var item = anchorItem; item; item = item.parent)
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var item = anchorItem; item; item = item.parent) {
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | for (var step = 0; step < n; step++) {
 kit/FoamyMenu.qml: block-scope-var-declaration: var declaration in block scope is hoisted to function scope | var entry = level[i]
