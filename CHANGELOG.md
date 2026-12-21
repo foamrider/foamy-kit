@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.20.2 — 2026-12-21
+
+- Fill the earbuds icon with the bar's foreground color.
+
 ## 0.20.1 — 2026-12-21
 
 - Add the Lucide 1.65.0 `earbuds` icon for Foamy Pods.

@@ -20,7 +20,7 @@ import QtQuick
 // 1.65.0), 0.15.0 tag, 0.17.0 corner-down-left and arrow-big-up (Lucide
 // 1.65.0), 0.20.0 the 36 a Todoist project's icon needs (briefcase …
 // apple, Lucide 1.65.0). The earbuds icon is from Lucide 1.65.0.
-// Brand marks are drawn filled (`filled`).
+// The earbuds and brand marks use a solid fill.
 // Refresh with tools/update-icons.py.
 //
 //   FoamyIcon { name: "refresh-cw"; color: FoamyPalette.text; width: FoamyStyle.iconSize; height: width }
@@ -33,8 +33,7 @@ Image {
   property color color: FoamyPalette.text
   property real strokeWidth: FoamyStyle.iconStroke
   readonly property bool known: paths.hasOwnProperty(name)
-  // Brand marks (Simple Icons) are solid shapes: filled, not stroked.
-  readonly property var filled: ["todoist", "zendesk"]
+  readonly property var filled: ["earbuds", "todoist", "zendesk"]
   readonly property var directional: ["arrow-left", "arrow-right", "back", "chevron", "chevron-left", "chevron-right", "external-link", "undo-2", "undo-dot"]
   // Media transport (skip-back/-forward, play) does not mirror, as in media apps.
   readonly property var paths: ({
