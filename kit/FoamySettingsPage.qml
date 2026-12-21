@@ -122,8 +122,12 @@ FocusScope {
     target: root.Window.window
     ignoreUnknownSignals: true
     function onActiveFocusItemChanged() {
-      if (target && target.activeFocusItem)
-        root.keepVisible(target.activeFocusItem)
+      // The window can lose focus while its page is being destroyed.
+      if (!root)
+        return
+      const window = root.Window.window
+      if (window && window.activeFocusItem)
+        root.keepVisible(window.activeFocusItem)
     }
   }
 

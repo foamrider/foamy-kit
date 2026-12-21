@@ -43,7 +43,7 @@ edited in a plugin: change it here, then sync.
 | FoamyInfoNote | `FoamyInfoNote.qml` | (i) beside a heading that opens an inline help note (instead of long tooltips) |
 | FoamyWheelScroll | `FoamyWheelScroll.qml` | Normal wheel/touchpad scrolling for any Flickable, `ensureVisible(item)`; a click-away under its content (`spaceClicked`, `clickAway`) |
 | FoamyClickAway | `FoamyClickAway.qml` | A click on empty space takes the keys from a focused text field and gives them to its key home (`foamyKeyHome`); in FoamyPopup's body, FoamyWheelScroll's Flickables and settings pages by default |
-| FoamyIcon | `FoamyIcon.qml` | Lucide superset, 163 names (ISC, `LICENSE-LUCIDE`); `tools/update-icons.py` |
+| FoamyIcon | `FoamyIcon.qml` | Lucide superset, 164 names (ISC, `LICENSE-LUCIDE`); `tools/update-icons.py` |
 | FoamyDropdown | `FoamyDropdown.qml` | Stock Dropdown, foamy styled, RTL, never assigns over the caller's `value`; a pick shows until `value` catches up, ends at once on `saveFailed(serial)` or, linked to a FoamyPrefsQueue (`queue`, `queueKey`), when the queue refuses that key (`LICENSE-OMARCHY`) |
 | FoamyTabs | `FoamyTabs.qml` | Tab row under the hero band: content-width underline tabs with icon, label and count, one open; labels elide from the last tab; one cursor stop with ←/→ between tabs, RTL, never assigns over the caller's `value` |
 | FoamyBoundedCollector | `FoamyBoundedCollector.qml` | A Process's stdout or stderr with a memory bound, in place of StdioCollector: keeps the start of the stream, at most `limit` characters (65536), drops the rest as it arrives and says so (`truncated`), and after a cut keeps nothing more until `clear()`; `text` read in `exited`, `clear()` in `started`. A character split between two pipe reads shows as U+FFFD (exact for ASCII or a stream in one read). A plugin synced before 0.14.0 adds it with `sync.sh <plugin> --add FoamyBoundedCollector` |
@@ -1293,6 +1293,7 @@ line per plugin, in alphabetical order, in the format below.
 - foamy-monitor (display arrangement, safe trials and wireless casting): ~/GitHub/Personal/foamy-monitor. Clone from https://github.com/foamrider/foamy-monitor.git if missing.
 - foamy-notification-center (notification history, search and do not disturb): ~/GitHub/Personal/foamy-notification-center. Clone from https://github.com/foamrider/foamy-notification-center.git if missing.
 - foamy-notifications (notification popups): ~/GitHub/Personal/foamy-notifications. Clone from https://github.com/foamrider/foamy-notifications.git if missing.
+- foamy-pods (AirPods battery levels and controls): ~/GitHub/Personal/foamy-pods. Clone from https://github.com/foamrider/foamy-pods.git if missing.
 - foamy-power (battery status and AC/battery power profiles): ~/GitHub/Personal/foamy-power. Clone from https://github.com/foamrider/foamy-power.git if missing.
 - foamy-syncthing (Syncthing folders and devices, Rust native core): ~/GitHub/Personal/foamy-syncthing. Clone from https://github.com/foamrider/foamy-syncthing.git if missing.
 - foamy-teams (Microsoft Teams account launcher and unread status): ~/GitHub/Personal/foamy-teams. Clone from https://github.com/foamrider/foamy-teams.git if missing.
