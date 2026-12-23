@@ -125,8 +125,6 @@ kit/FoamyPrefsQueue.qml: block-scope-var-declaration: var declaration in block s
 kit/FoamyScheduleDay.qml: incompatible-type: Cannot assign binding of type QObject to QQuickItem | readonly property Item labelItem: labelLoader.item
 kit/FoamyScheduleDay.qml: missing-property: Member "text" not found on type "QObject" | foreground: Commons.Color.popups.text
 kit/FoamyScheduleDay.qml: missing-property: Member "text" not found on type (component in kit/FoamyScheduleDay.qml)::item with type QObject | onLoaded: item.text = Qt.binding(function () {
-kit/FoamySettingsPage.qml: missing-property: Member "activeFocusItem" not found on type "QObject" | if (target && target.activeFocusItem)
-kit/FoamySettingsPage.qml: missing-property: Member "activeFocusItem" not found on type "QObject" | root.keepVisible(target.activeFocusItem)
 kit/FoamySettingsState.qml: missing-property: Member "open" not found on type "QObject" | panel.open()
 kit/FoamySettingsState.qml: missing-property: Member "opened" not found on type "QObject" | if (panel && !panel.opened)
 kit/FoamySettingsState.qml: missing-property: Member "opened" not found on type "QObject" | if (state.panel && !state.panel.opened && !state.holdOnClose)

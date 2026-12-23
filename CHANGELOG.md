@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.20.2 — 2026-12-21
+
+- Fill the earbuds icon with the bar's foreground color.
+
+## 0.20.1 — 2026-12-21
+
+- Add the Lucide 1.65.0 `earbuds` icon for Foamy Pods.
+- Ignore focus changes while a settings page is being destroyed.
+
 ## 0.20.0 — 2026-12-14
 
 - Add `FoamyCalendar` (opt-in): `FoamyCalendar.js` day keys and six-week month grids, and `FoamyCalendarGrid`, the month view with ‹ ›, optional ISO week numbers, a day overlay, dashed rings on `ringedKeys` (a repeating date's next days), and a pointer and keyboard cursor. Its texts ("{month} {year}", "Previous month", "Next month", "Week") are in `kit/i18n-texts.json`.
