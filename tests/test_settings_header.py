@@ -38,6 +38,7 @@ def main():
     out = KIT_ROOT / "tests/out/settings-header"
     results = []
     for host in harness.available_hosts(what="settings header"):
+        results.append(run_shell("SettingsTeardown.qml", host, plugin, host, timeout=10))
         runs = [(rtl, scale, "dark") for rtl in (False, True) for scale in (1.0, 1.25)] + [(False, 1.0, "light")]
         for rtl, scale, theme in runs:
             tag = f"{host}/{'rtl' if rtl else 'ltr'}@{scale}" + ("" if theme == "dark" else f"/{theme}")
